@@ -1198,6 +1198,168 @@ async def test_multipart_rar_concurrent_completion_extracts_once(tmp_path: Path)
         mock_ext.assert_called_once_with(p1_path, destination_dir=tmp_path)
 
 
+@pytest.mark.asyncio
+async def test_concurrent_downloads_respect_limit_and_run_in_parallel(tmp_path: Path) -> None:
+    """Verify multiple jobs execute concurrently up to max_concurrent_downloads without exceeding it."""
+    settings = Settings(
+        auto_extract=False,
+        max_concurrent_downloads=2,
+        rd_api_key="test_rd_key",
+        download_dir=str(tmp_path),
+    )
+    job_ids = [f"job-conc-{i}" for i in range(5)]
+    for jid in job_ids:
+        JOBS[jid] = DownloadJob(
+            job_id=jid,
+            source_url=f"https://1fichier.com/?{jid}",
+            link_type=LinkType.HOSTER,
+            output_dir=str(tmp_path),
+        )
+
+    active = 0
+    peak_active = 0
+    entered_two = asyncio.Event()
+
+    async def fake_resolve(url: str) -> list[ResolvedFile]:
+        name = url.split("?")[-1]
+        return [ResolvedFile(url=f"https://cdn.rd.com/{name}.bin", filename=f"{name}.bin")]
+
+    async def fake_download(url: str, output_dir: str | None = None, filename: str | None = None, on_progress=None) -> str:
+        nonlocal active, peak_active
+        active += 1
+        peak_active = max(peak_active, active)
+        if active == 2:
+            entered_two.set()
+        await asyncio.sleep(0.03)
+        active -= 1
+        return str(tmp_path / (filename or "file.bin"))
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock, side_effect=fake_resolve),
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        await asyncio.gather(*(process_download_job(jid, "test_rd_key", settings) for jid in job_ids))
+
+    assert entered_two.is_set(), "Expected at least 2 jobs to run concurrently"
+    assert peak_active == 2
+    assert all(JOBS[jid].status == JobStatus.COMPLETED for jid in job_ids)
+    assert get_download_semaphore(2).active_count == 0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_downloads_failure_and_cancellation_do_not_stall_siblings(tmp_path: Path) -> None:
+    """Verify failing or cancelled jobs release semaphore slots and do not stall sibling jobs."""
+    settings = Settings(
+        auto_extract=False,
+        max_concurrent_downloads=2,
+        rd_api_key="test_rd_key",
+        download_dir=str(tmp_path),
+    )
+    for jid in ("job-fail", "job-cancel", "job-ok-1", "job-ok-2"):
+        JOBS[jid] = DownloadJob(
+            job_id=jid,
+            source_url=f"https://1fichier.com/?{jid}",
+            link_type=LinkType.HOSTER,
+            output_dir=str(tmp_path),
+        )
+
+    cancel_started = asyncio.Event()
+
+    async def fake_resolve(url: str) -> list[ResolvedFile]:
+        name = url.split("?")[-1]
+        return [ResolvedFile(url=f"https://cdn.rd.com/{name}.bin", filename=f"{name}.bin")]
+
+    async def fake_download(url: str, output_dir: str | None = None, filename: str | None = None, on_progress=None) -> str:
+        if "job-fail" in url:
+            raise RuntimeError("Simulated download failure")
+        if "job-cancel" in url:
+            cancel_started.set()
+            await asyncio.sleep(5)
+        await asyncio.sleep(0.02)
+        return str(tmp_path / (filename or "file.bin"))
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock, side_effect=fake_resolve),
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        t_fail = asyncio.create_task(process_download_job("job-fail", "test_rd_key", settings))
+        t_cancel = asyncio.create_task(process_download_job("job-cancel", "test_rd_key", settings))
+        await cancel_started.wait()
+        t_cancel.cancel()
+        t_ok1 = asyncio.create_task(process_download_job("job-ok-1", "test_rd_key", settings))
+        t_ok2 = asyncio.create_task(process_download_job("job-ok-2", "test_rd_key", settings))
+
+        results = await asyncio.gather(t_fail, t_cancel, t_ok1, t_ok2, return_exceptions=True)
+
+    assert isinstance(results[1], asyncio.CancelledError)
+    assert JOBS["job-fail"].status == JobStatus.FAILED
+    assert JOBS["job-cancel"].status == JobStatus.FAILED
+    assert JOBS["job-cancel"].error == "Job cancelled"
+    assert JOBS["job-ok-1"].status == JobStatus.COMPLETED
+    assert JOBS["job-ok-2"].status == JobStatus.COMPLETED
+    assert len(ACTIVE_TASKS) == 0
+    assert get_download_semaphore(2).active_count == 0
+
+
+@pytest.mark.asyncio
+async def test_dynamic_semaphore_runtime_resize_prevents_oversubscription_and_wakes_waiters(tmp_path: Path) -> None:
+    """Verify resizing DynamicSemaphore does not bypass in-flight slots and wakes waiters on increase."""
+    sem = get_download_semaphore(2)
+    await sem.acquire()
+    await sem.acquire()
+    assert sem.active_count == 2
+
+    # Shrink limit to 1 while 2 jobs are active; a 3rd waiter must wait until active < 1
+    await sem.set_limit(1)
+    acquired_third = False
+
+    async def acquire_third() -> None:
+        nonlocal acquired_third
+        await sem.acquire()
+        acquired_third = True
+
+    waiter = asyncio.create_task(acquire_third())
+    await asyncio.sleep(0.02)
+    assert not acquired_third
+
+    # Releasing 1st slot leaves active=1 (still >= limit 1), so 3rd must still wait
+    await sem.release()
+    await asyncio.sleep(0.02)
+    assert not acquired_third
+
+    # Releasing 2nd slot drops active=0 (< 1), allowing 3rd to acquire
+    await sem.release()
+    await asyncio.wait_for(waiter, timeout=1.0)
+    assert acquired_third
+    await sem.release()
+
+    # Increasing limit wakes blocked waiters immediately
+    await sem.acquire()
+    acquired_second = False
+
+    async def acquire_second() -> None:
+        nonlocal acquired_second
+        await sem.acquire()
+        acquired_second = True
+
+    waiter2 = asyncio.create_task(acquire_second())
+    await asyncio.sleep(0.02)
+    assert not acquired_second
+    await sem.set_limit(2)
+    await asyncio.wait_for(waiter2, timeout=1.0)
+    assert acquired_second
+    await sem.release()
+    await sem.release()
+
+
+def test_update_settings_rejects_invalid_concurrency() -> None:
+    """Verify PUT /api/settings rejects max_concurrent_downloads < 1."""
+    client = TestClient(app)
+    for bad_val in (0, -1):
+        res = client.put("/api/settings", json={"max_concurrent_downloads": bad_val})
+        assert res.status_code == 422
+
+
 
 
 

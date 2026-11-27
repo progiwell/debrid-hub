@@ -10,7 +10,7 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 from urllib.parse import urlparse
 
 from fastapi import (
@@ -107,8 +107,47 @@ JOBS: dict[str, DownloadJob] = {}
 # Active background asyncio tasks mapped by job_id
 ACTIVE_TASKS: dict[str, asyncio.Task] = {}
 
+class DynamicSemaphore:
+    """Async concurrency limiter supporting safe runtime limit adjustments without slot leaks."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = max(1, limit)
+        self._active = 0
+        self._condition = asyncio.Condition()
+
+    @property
+    def _value(self) -> int:
+        return max(0, self._limit - self._active)
+
+    @property
+    def active_count(self) -> int:
+        return self._active
+
+    async def acquire(self) -> None:
+        async with self._condition:
+            await self._condition.wait_for(lambda: self._active < self._limit)
+            self._active += 1
+
+    async def release(self) -> None:
+        async with self._condition:
+            self._active = max(0, self._active - 1)
+            self._condition.notify(1)
+
+    async def set_limit(self, new_limit: int) -> None:
+        async with self._condition:
+            self._limit = max(1, new_limit)
+            self._condition.notify_all()
+
+    async def __aenter__(self) -> Self:
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await self.release()
+
+
 # Concurrency semaphore for background downloads
-DOWNLOAD_SEMAPHORE: asyncio.Semaphore | None = None
+DOWNLOAD_SEMAPHORE: DynamicSemaphore | None = None
 
 # Per-archive extraction locks preventing concurrent volume races
 ARCHIVE_LOCKS: dict[str, asyncio.Lock] = {}
@@ -124,11 +163,11 @@ if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-def get_download_semaphore(max_concurrency: int) -> asyncio.Semaphore:
+def get_download_semaphore(max_concurrency: int) -> DynamicSemaphore:
     """Return singleton semaphore controlling maximum concurrent download jobs."""
     global DOWNLOAD_SEMAPHORE
     if DOWNLOAD_SEMAPHORE is None:
-        DOWNLOAD_SEMAPHORE = asyncio.Semaphore(max_concurrency)
+        DOWNLOAD_SEMAPHORE = DynamicSemaphore(max_concurrency)
     return DOWNLOAD_SEMAPHORE
 
 
@@ -432,9 +471,9 @@ async def update_current_settings(
     updates = payload.model_dump(exclude_unset=True)
     updated = update_settings(updates)
 
-    global DOWNLOAD_SEMAPHORE
     if "max_concurrent_downloads" in updates:
-        DOWNLOAD_SEMAPHORE = asyncio.Semaphore(updated.max_concurrent_downloads)
+        sem = get_download_semaphore(updated.max_concurrent_downloads)
+        await sem.set_limit(updated.max_concurrent_downloads)
 
     return format_settings_response(updated)
 
