@@ -92,6 +92,9 @@ const maliciousJob = {
   completed_files: 0,
   progress_percent: 50,
   download_speed: `1MB/s" onmouseover="alert(1)`,
+  debrid_url: `javascript:alert(1)`,
+  cloud_status: `<img src=x onerror=alert(1)>`,
+  cloud_speed: `180 KB/s" onmouseover="alert(1)`,
   error: `<script>alert('err')</script>`,
   category: `<img src=x onerror=alert(1)>`,
   source: `<img src=x onerror=alert(1)>`,
@@ -109,8 +112,24 @@ for (const [label, html] of [
   assert.ok(!html.includes("<img"), `${label} rendered unescaped <img tag`);
   assert.ok(!html.includes("<script"), `${label} rendered unescaped <script tag`);
   assert.ok(!html.includes("<svg"), `${label} rendered unescaped <svg tag`);
+  assert.ok(!html.includes("javascript:"), `${label} rendered unsafe javascript: URL`);
   assert.ok(!/on(error|load|mouseover|click)=["']/i.test(html), `${label} rendered unescaped event handler attribute`);
   assert.ok(html.includes("&lt;img"), `${label} should HTML-escape <img payload`);
+}
+
+const maliciousCloudJob = {
+  ...maliciousJob,
+  status: "resolving_debrid",
+  cloud_progress: 50,
+};
+for (const [label, html] of [
+  ["queue_ui_cloud", queueUi.renderJobCardHtml(maliciousCloudJob, "all")],
+  ["dashboard_cloud", dashboard.renderJobCardHtml(maliciousCloudJob)],
+]) {
+  assert.ok(!html.includes("<img"), `${label} rendered unescaped <img tag`);
+  assert.ok(!html.includes("<script"), `${label} rendered unescaped <script tag`);
+  assert.ok(!html.includes("javascript:"), `${label} rendered unsafe javascript: URL`);
+  assert.ok(!/on(error|load|mouseover|click)=["']/i.test(html), `${label} rendered unescaped event handler attribute`);
 }
 
 console.log("All XSS security tests passed cleanly!");

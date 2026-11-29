@@ -315,9 +315,84 @@
     background: var(--primary);
   }
 
+  progress.job-progress {
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    display: block;
+    width: 100%;
+    height: 6px;
+    margin-top: 6px;
+    --progress-bar-radius: 1e5px;
+    --progress-bar-fill: var(--primary);
+    --progress-bar-indeterminate-size: 30%;
+    --progress-bar-indeterminate-animation-duration: 1.5s;
+    border-radius: var(--progress-bar-radius);
+    background: var(--btn-secondary-bg);
+    box-shadow: inset 0 0 0 1px var(--border);
+    container-type: inline-size;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    progress.job-progress {
+      --progress-bar-indeterminate-animation-duration: 10s;
+    }
+  }
+
+  progress.job-progress.resolving {
+    --progress-bar-fill: var(--amber-text);
+  }
+
+  progress.job-progress:indeterminate {
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+  }
+
+  progress.job-progress:dir(rtl):indeterminate {
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+  }
+
+  progress.job-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.job-progress::-webkit-progress-value {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  progress.job-progress::-moz-progress-bar {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
   .progress-info {
     @apply flex justify-between items-center text-[10px] mt-1;
     color: var(--text-muted);
+  }
+
+  .cloud-progress-text {
+    @apply font-semibold truncate;
+    color: var(--amber-text);
+  }
+
+  .job-actions {
+    @apply flex justify-end gap-1.5 mt-1.5;
+  }
+
+  .btn-retry {
+    @apply px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors;
+    background: var(--btn-secondary-bg);
+    border-color: var(--border);
+    color: var(--text);
+  }
+
+  .btn-retry:hover:not(:disabled) {
+    background: var(--btn-secondary-hover);
+    border-color: var(--primary);
   }
 
   .empty-queue {
@@ -381,5 +456,19 @@ body.tab-pending .tab-pane {
 @keyframes tabRevealFallback {
   to {
     opacity: 1;
+  }
+}
+
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
   }
 }

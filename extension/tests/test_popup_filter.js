@@ -1,6 +1,8 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
+const esbuild = require("esbuild");
 
 console.log("Running popup_filter tests...");
 
@@ -260,5 +262,139 @@ assert.ok(backgroundJs.includes('"pollServerStatus"'), "background.js uses pollS
 const contentJsPath = path.join(EXT_DIR, "content.js");
 const contentJs = fs.readFileSync(contentJsPath, "utf8");
 assert.ok(contentJs.includes('"debrid-hub-toast"'), "content.js uses debrid-hub-toast id");
+assert.ok(popupJs.includes('data-action="retry"'), "popup.js handles retry button click");
+assert.ok(popupJs.includes("/api/status/"), "popup.js calls /api/status/ retry endpoint");
+assert.ok(popupJs.includes("/retry"), "popup.js calls /retry endpoint");
+
+// 8. Verify queue_ui.ts & dashboard.ts rendering (retry, Debrid link, cloud progress)
+const REPO_ROOT = path.resolve(EXT_DIR, "..");
+function loadTsRenderer(entryRelPath, globalName) {
+  const result = esbuild.buildSync({
+    entryPoints: [path.join(REPO_ROOT, entryRelPath)],
+    bundle: true,
+    write: false,
+    format: "iife",
+    globalName,
+    platform: "browser",
+    target: "es2022",
+  });
+  const code = result.outputFiles[0].text;
+  const noop = () => {};
+  const stubEl = () => ({
+    classList: { toggle: noop, add: noop, remove: noop },
+    addEventListener: noop,
+    setAttribute: noop,
+    style: {},
+    value: "",
+    textContent: "",
+    innerHTML: "",
+    dataset: {},
+  });
+  const context = vm.createContext({
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    JSON,
+    URL,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout: noop,
+    alert: noop,
+    confirm: () => false,
+    EventSource: undefined,
+    window: { location: { hash: "", pathname: "/" } },
+    document: {
+      querySelectorAll: () => [],
+      getElementById: () => stubEl(),
+      createElement: () => stubEl(),
+    },
+  });
+  vm.runInContext(code, context);
+  return context[globalName];
+}
+
+const queueUi = loadTsRenderer("extension/src/queue_ui.ts", "__QueueUiExports");
+const dashboard = loadTsRenderer("server/app/static/src/dashboard.ts", "__DashboardExports");
+
+const failedMagnetJob = {
+  job_id: "job-fail-1",
+  source_url: "magnet:?xt=urn:btih:1234",
+  link_type: "magnet",
+  status: "failed",
+  output_dir: "/downloads",
+  filenames: ["Broken.Release.mkv"],
+  error: "Stalled",
+  debrid_url: "https://real-debrid.com/torrents",
+};
+
+const extFailedHtml = queueUi.renderJobCardHtml(failedMagnetJob, "browser");
+assert.ok(extFailedHtml.includes('data-action="retry"'), "Extension failed card renders retry action");
+assert.ok(extFailedHtml.includes('data-job-id="job-fail-1"'), "Extension failed card includes job-id");
+assert.ok(extFailedHtml.includes("🔁 Retry"), "Extension failed card shows Retry label");
+assert.ok(!extFailedHtml.includes("View on Debrid"), "Extension card must NOT render View on Debrid");
+
+const extActiveHtml = queueUi.renderJobCardHtml({ ...failedMagnetJob, status: "downloading", error: null }, "browser");
+assert.ok(!extActiveHtml.includes("🔁 Retry"), "Active job card must NOT render Retry button");
+
+const resolvingJob = {
+  job_id: "job-cloud-1",
+  source_url: "magnet:?xt=urn:btih:5678",
+  link_type: "magnet",
+  status: "resolving_debrid",
+  output_dir: "/downloads",
+  filenames: ["Cloud.Release.mkv"],
+  cloud_status: "downloading",
+  cloud_progress: 99.8,
+  cloud_speed: "180 KB/s",
+  cloud_seeders: 7,
+  debrid_url: "https://real-debrid.com/torrents",
+};
+
+const extCloudHtml = queueUi.renderJobCardHtml(resolvingJob, "browser");
+assert.ok(
+  extCloudHtml.includes("⚡ Cloud Caching: 99.8% • 180 KB/s • 7 seeders"),
+  "Extension card renders formatted cloud progress"
+);
+assert.ok(extCloudHtml.includes("<progress") && extCloudHtml.includes('value="99.8"'), "Extension card renders determinate <progress>");
+
+const resolvingIndeterminateHtml = queueUi.renderJobCardHtml(
+  { ...resolvingJob, cloud_progress: null, cloud_speed: null, cloud_seeders: null, cloud_status: "queued" },
+  "browser"
+);
+assert.ok(
+  resolvingIndeterminateHtml.includes("<progress") && !resolvingIndeterminateHtml.includes("value="),
+  "Extension card renders indeterminate <progress> when cloud_progress is null"
+);
+
+const dashFailedHtml = dashboard.renderJobCardHtml(failedMagnetJob);
+assert.ok(dashFailedHtml.includes("🌐 View on Debrid"), "Dashboard failed card renders View on Debrid link");
+assert.ok(dashFailedHtml.includes('href="https://real-debrid.com/torrents"'), "Dashboard failed card links to RD torrents");
+assert.ok(dashFailedHtml.includes('target="_blank"'), "Dashboard Debrid link opens in new tab");
+assert.ok(dashFailedHtml.includes('rel="noopener noreferrer"'), "Dashboard Debrid link includes noopener noreferrer");
+assert.ok(dashFailedHtml.includes("🔁 Retry"), "Dashboard failed card renders Retry button");
+
+const dashHosterHtml = dashboard.renderJobCardHtml({
+  job_id: "job-hoster-1",
+  source_url: "https://1fichier.com/?xyz",
+  link_type: "hoster",
+  status: "completed",
+  output_dir: "/downloads",
+  filenames: ["file.zip"],
+});
+assert.ok(
+  dashHosterHtml.includes('href="https://real-debrid.com/downloads"'),
+  "Dashboard hoster card falls back to RD downloads manager URL"
+);
+
+const dashCloudHtml = dashboard.renderJobCardHtml(resolvingJob);
+assert.ok(
+  dashCloudHtml.includes("⚡ Cloud Caching: 99.8% • 180 KB/s • 7 seeders"),
+  "Dashboard card renders live cloud caching progress"
+);
 
 console.log("All popup_filter unit tests passed cleanly!");
