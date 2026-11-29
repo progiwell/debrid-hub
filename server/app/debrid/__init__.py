@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.debrid.base import BaseDebridProvider, classify_url, is_info_hash
+from app.debrid.base import (
+    BaseDebridProvider,
+    CloudProgressCallback,
+    classify_url,
+    format_cloud_speed,
+    get_provider_manager_url,
+    is_info_hash,
+)
 from app.debrid.realdebrid import RealDebridClient, RealDebridProvider
 
 SUPPORTED_PROVIDERS: list[str] = ["realdebrid", "torbox", "alldebrid"]
@@ -31,9 +38,12 @@ def get_debrid_provider(
 __all__ = [
     "SUPPORTED_PROVIDERS",
     "BaseDebridProvider",
+    "CloudProgressCallback",
     "RealDebridClient",
     "RealDebridProvider",
     "classify_url",
+    "format_cloud_speed",
     "get_debrid_provider",
+    "get_provider_manager_url",
     "is_info_hash",
 ]

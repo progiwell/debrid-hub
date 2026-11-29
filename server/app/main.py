@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,6 +37,7 @@ from app.debrid import (
     RealDebridClient,  # noqa: F401
     classify_url,
     get_debrid_provider,
+    get_provider_manager_url,
     is_info_hash,
 )
 from app.dependencies import (
@@ -49,6 +51,7 @@ from app.events import EVENT_BUS
 from app.extractor import ArchiveExtractor
 from app.qbittorrent import router as qbittorrent_router
 from app.schemas import (
+    CloudProgress,
     DownloadJob,
     DownloadRequest,
     DownloadResponse,
@@ -298,6 +301,11 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
             try:
                 # 1. Resolve direct URLs via configured Debrid provider
                 job.status = JobStatus.RESOLVING_DEBRID
+                job.debrid_url = get_provider_manager_url(settings.debrid_provider, job.link_type)
+                job.cloud_status = None
+                job.cloud_progress = None
+                job.cloud_speed = None
+                job.cloud_seeders = None
                 store.upsert_job(job)
                 EVENT_BUS.publish("job_update", job.model_dump(mode="json"), job_id=job.job_id)
                 provider = get_debrid_provider(
@@ -305,8 +313,44 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
                     api_key=rd_api_key,
                     base_url=settings.rd_base_url,
                 )
+                job.debrid_url = provider.get_manager_url(job.link_type)
+                last_cloud_persist = 0.0
+
+                def handle_cloud_progress(update: CloudProgress) -> None:
+                    nonlocal last_cloud_persist
+                    status_changed = job.cloud_status != update.status
+                    job.cloud_status = update.status
+                    job.cloud_speed = update.speed_display
+                    job.cloud_seeders = update.seeders
+                    if update.progress is not None:
+                        clamped = round(min(max(update.progress, 0.0), 100.0), 1)
+                        job.cloud_progress = clamped
+                        job.progress_percent = clamped
+                    if update.debrid_url:
+                        job.debrid_url = update.debrid_url
+                    if not job.filenames and update.filename:
+                        job.filenames = [update.filename]
+
+                    now = time.monotonic()
+                    if status_changed or now - last_cloud_persist >= 1.0:
+                        last_cloud_persist = now
+                        store.upsert_job(job)
+
+                    EVENT_BUS.publish(
+                        "job_update",
+                        job.model_dump(mode="json"),
+                        job_id=job.job_id,
+                        is_progress=not status_changed,
+                    )
+
                 async with provider:
-                    resolved_files = await provider.resolve_to_direct_files(job.source_url)
+                    resolved_files = await provider.resolve_to_direct_files(
+                        job.source_url, on_progress=handle_cloud_progress
+                    )
+                job.cloud_status = None
+                job.cloud_progress = None
+                job.cloud_speed = None
+                job.cloud_seeders = None
                 job.resolved_urls = [f.url for f in resolved_files]
                 job.total_files = len(resolved_files)
                 job.completed_files = 0
@@ -429,6 +473,7 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
             except asyncio.CancelledError:
                 job.status = JobStatus.FAILED
                 job.download_speed = None
+                job.cloud_speed = None
                 job.error = "Job cancelled"
                 store.upsert_job(job)
                 EVENT_BUS.publish("job_update", job.model_dump(mode="json"), job_id=job.job_id)
@@ -436,6 +481,7 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
             except Exception as exc:  # noqa: BLE001
                 job.status = JobStatus.FAILED
                 job.download_speed = None
+                job.cloud_speed = None
                 job.error = str(exc)
                 store.upsert_job(job)
                 EVENT_BUS.publish("job_update", job.model_dump(mode="json"), job_id=job.job_id)
@@ -545,6 +591,7 @@ async def create_download(
         link_type=link_type,
         status=JobStatus.QUEUED,
         output_dir=output_dir,
+        debrid_url=get_provider_manager_url(settings.debrid_provider, link_type),
         category=payload.category,
         source=source,
         client_id=payload.client_id,
@@ -612,6 +659,7 @@ async def upload_torrent(
         link_type=LinkType.TORRENT,
         status=JobStatus.QUEUED,
         output_dir=output_dir,
+        debrid_url=get_provider_manager_url(settings.debrid_provider, LinkType.TORRENT),
         category=category,
         source=job_source,
         client_id=client_id,
@@ -720,6 +768,11 @@ async def retry_job(
     job.status = JobStatus.QUEUED
     job.progress_percent = 0.0
     job.completed_files = 0
+    job.download_speed = None
+    job.cloud_status = None
+    job.cloud_progress = None
+    job.cloud_speed = None
+    job.cloud_seeders = None
     magnet_name = extract_magnet_name(job.source_url)
     job.filenames = [magnet_name] if magnet_name else []
     job.extracted_files = []

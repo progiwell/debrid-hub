@@ -11,10 +11,12 @@ from app.debrid import (
     RealDebridClient,
     RealDebridProvider,
     classify_url,
+    format_cloud_speed,
     get_debrid_provider,
+    get_provider_manager_url,
     is_info_hash,
 )
-from app.schemas import LinkType, ResolvedFile
+from app.schemas import CloudProgress, LinkType, ResolvedFile
 
 
 def test_classify_url_magnet() -> None:
@@ -424,4 +426,260 @@ async def test_resolve_to_direct_files_concurrent_unrestriction() -> None:
             assert f.filename == f"file_{i}.bin"
             assert f.url == f"https://cdn.rd.com/{i}.bin"
         assert max_concurrent_calls <= 5
+
+
+def test_format_cloud_speed() -> None:
+    assert format_cloud_speed(None) is None
+    assert format_cloud_speed(-1) is None
+    assert format_cloud_speed(0) == "0 B/s"
+    assert format_cloud_speed(512) == "512 B/s"
+    assert format_cloud_speed(184320) == "180 KB/s"
+    assert format_cloud_speed(1536) == "1.5 KB/s"
+    assert format_cloud_speed(12 * 1024 * 1024) == "12 MB/s"
+    assert format_cloud_speed(1.5 * 1024**3) == "1.5 GB/s"
+
+
+def test_get_provider_manager_url() -> None:
+    assert get_provider_manager_url("realdebrid", LinkType.MAGNET) == "https://real-debrid.com/torrents"
+    assert get_provider_manager_url("realdebrid", LinkType.TORRENT) == "https://real-debrid.com/torrents"
+    assert get_provider_manager_url("realdebrid", LinkType.HOSTER) == "https://real-debrid.com/downloads"
+    assert get_provider_manager_url("RD", "hoster") == "https://real-debrid.com/downloads"
+    assert get_provider_manager_url("torbox", LinkType.MAGNET) == "https://torbox.app/dashboard"
+    assert get_provider_manager_url("alldebrid", LinkType.HOSTER) == "https://alldebrid.com/links/"
+    assert get_provider_manager_url("alldebrid", LinkType.MAGNET) == "https://alldebrid.com/magnets/"
+
+
+@pytest.mark.asyncio
+async def test_resolve_adaptive_timeout_extends_while_downloading_progress_advances() -> None:
+    poll_count = 0
+    progress_steps = [20, 40, 60, 80]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        path = request.url.path
+        if path == "/rest/1.0/torrents/addMagnet":
+            return httpx.Response(201, json={"id": "TPROG"})
+        if path == "/rest/1.0/torrents/selectFiles/TPROG":
+            return httpx.Response(204)
+        if path == "/rest/1.0/torrents/info/TPROG":
+            idx = poll_count
+            poll_count += 1
+            if idx < len(progress_steps):
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "TPROG",
+                        "status": "downloading",
+                        "progress": progress_steps[idx],
+                        "speed": 0,
+                        "seeders": 3,
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "TPROG",
+                    "status": "downloaded",
+                    "progress": 100,
+                    "links": ["https://real-debrid.com/d/L1"],
+                },
+            )
+        if path == "/rest/1.0/unrestrict/link":
+            return httpx.Response(200, json={"download": "https://cdn.rd.com/file.mkv", "filename": "file.mkv"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        rd = RealDebridClient(api_key="test_token", client=mock_client)
+        files = await rd.resolve_to_direct_files(
+            "magnet:?xt=urn:btih:prog123", poll_interval=0.001, max_attempts=2
+        )
+        assert len(files) == 1
+        assert files[0].url == "https://cdn.rd.com/file.mkv"
+        assert poll_count == 5
+
+
+@pytest.mark.asyncio
+async def test_resolve_adaptive_timeout_extends_while_speed_positive() -> None:
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        path = request.url.path
+        if path == "/rest/1.0/torrents/addMagnet":
+            return httpx.Response(201, json={"id": "TSPEED"})
+        if path == "/rest/1.0/torrents/selectFiles/TSPEED":
+            return httpx.Response(204)
+        if path == "/rest/1.0/torrents/info/TSPEED":
+            poll_count += 1
+            if poll_count <= 4:
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "TSPEED",
+                        "status": "downloading",
+                        "progress": 50,
+                        "speed": 184320,
+                        "seeders": 7,
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "TSPEED",
+                    "status": "downloaded",
+                    "progress": 100,
+                    "links": ["https://real-debrid.com/d/L1"],
+                },
+            )
+        if path == "/rest/1.0/unrestrict/link":
+            return httpx.Response(200, json={"download": "https://cdn.rd.com/speed.mkv"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        rd = RealDebridClient(api_key="test_token", client=mock_client)
+        files = await rd.resolve_to_direct_files(
+            "magnet:?xt=urn:btih:speed123", poll_interval=0.001, max_attempts=2
+        )
+        assert len(files) == 1
+        assert poll_count == 5
+
+
+@pytest.mark.asyncio
+async def test_resolve_adaptive_timeout_fails_when_stalled() -> None:
+    poll_count = 0
+    clock = {"t": 0.0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        path = request.url.path
+        if path == "/rest/1.0/torrents/addMagnet":
+            return httpx.Response(201, json={"id": "TSTALL"})
+        if path == "/rest/1.0/torrents/selectFiles/TSTALL":
+            return httpx.Response(204)
+        if path == "/rest/1.0/torrents/info/TSTALL":
+            poll_count += 1
+            if poll_count >= 2:
+                clock["t"] = 200.0
+            return httpx.Response(
+                200,
+                json={"id": "TSTALL", "status": "downloading", "progress": 50, "speed": 0, "seeders": 0},
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        rd = RealDebridClient(api_key="test_token", client=mock_client)
+        # First poll increments progress from -1 to 50 (active); next 2 polls are stalled -> TimeoutError
+        with pytest.raises(TimeoutError, match="did not finish downloading within timeout"):
+            await rd.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:stall123", poll_interval=0.001, max_attempts=2
+            )
+
+        # Wall-clock stall_timeout mode when max_attempts=None
+        poll_count = 0
+        clock["t"] = 0.0
+        with (
+            patch("app.debrid.realdebrid.monotonic", side_effect=lambda: clock["t"]),
+            pytest.raises(TimeoutError, match="stalled for 180s"),
+        ):
+            await rd.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:stall123", poll_interval=0.001, max_attempts=None, stall_timeout=180.0
+            )
+
+
+@pytest.mark.asyncio
+async def test_resolve_adaptive_timeout_respects_hard_max_timeout() -> None:
+    poll_count = 0
+    clock = {"t": 100.0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        path = request.url.path
+        if path == "/rest/1.0/torrents/addMagnet":
+            return httpx.Response(201, json={"id": "TMAX"})
+        if path == "/rest/1.0/torrents/selectFiles/TMAX":
+            return httpx.Response(204)
+        if path == "/rest/1.0/torrents/info/TMAX":
+            poll_count += 1
+            if poll_count >= 2:
+                clock["t"] = 1901.0
+            return httpx.Response(
+                200,
+                json={"id": "TMAX", "status": "downloading", "progress": 25, "speed": 500000, "seeders": 5},
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        rd = RealDebridClient(api_key="test_token", client=mock_client)
+        with (
+            patch("app.debrid.realdebrid.monotonic", side_effect=lambda: clock["t"]),
+            pytest.raises(TimeoutError, match="1800s"),
+        ):
+            await rd.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:max123", poll_interval=0.001, max_timeout=1800.0
+            )
+
+
+@pytest.mark.asyncio
+async def test_resolve_emits_cloud_progress_callbacks() -> None:
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        path = request.url.path
+        if path == "/rest/1.0/torrents/addMagnet":
+            return httpx.Response(201, json={"id": "TCB"})
+        if path == "/rest/1.0/torrents/selectFiles/TCB":
+            return httpx.Response(204)
+        if path == "/rest/1.0/torrents/info/TCB":
+            poll_count += 1
+            if poll_count == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "TCB",
+                        "status": "downloading",
+                        "progress": 99.8,
+                        "speed": 184320,
+                        "seeders": 7,
+                        "filename": "ubuntu.iso",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "TCB",
+                    "status": "downloaded",
+                    "progress": 100,
+                    "filename": "ubuntu.iso",
+                    "links": ["https://real-debrid.com/d/L1"],
+                },
+            )
+        if path == "/rest/1.0/unrestrict/link":
+            return httpx.Response(200, json={"download": "https://cdn.rd.com/ubuntu.iso", "filename": "ubuntu.iso"})
+        return httpx.Response(404)
+
+    updates: list[CloudProgress] = []
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        rd = RealDebridClient(api_key="test_token", client=mock_client)
+        await rd.resolve_to_direct_files(
+            "magnet:?xt=urn:btih:cb123",
+            poll_interval=0.001,
+            on_progress=updates.append,
+        )
+
+    assert len(updates) == 2
+    assert updates[0].status == "downloading"
+    assert updates[0].progress == 99.8
+    assert updates[0].speed == 184320
+    assert updates[0].speed_display == "180 KB/s"
+    assert updates[0].seeders == 7
+    assert updates[0].filename == "ubuntu.iso"
+    assert updates[0].debrid_url == "https://real-debrid.com/torrents"
+    assert updates[1].status == "downloaded"
+    assert updates[1].progress == 100.0
 
