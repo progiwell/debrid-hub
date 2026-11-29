@@ -35,6 +35,18 @@ class ResolvedFile(BaseModel):
     filesize: int | None = None
 
 
+class CloudProgress(BaseModel):
+    """Intermediate cloud caching/resolution progress reported by a Debrid provider."""
+
+    status: str | None = None
+    progress: float | None = None
+    speed: int | None = None
+    speed_display: str | None = None
+    seeders: int | None = None
+    filename: str | None = None
+    debrid_url: str | None = None
+
+
 class DownloadRequest(BaseModel):
     """Payload sent by the browser extension or MCP agent to trigger a download."""
 
@@ -83,6 +95,11 @@ class DownloadJob(BaseModel):
     completed_files: int = 0
     progress_percent: float = 0.0
     download_speed: str | None = None
+    debrid_url: str | None = None
+    cloud_status: str | None = None
+    cloud_progress: float | None = None
+    cloud_speed: str | None = None
+    cloud_seeders: int | None = None
     error: str | None = None
     category: str | None = None
     source: str | None = None

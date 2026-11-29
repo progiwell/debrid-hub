@@ -21,7 +21,7 @@ from app.main import (
     process_download_job,
     sanitize_subfolder,
 )
-from app.schemas import DownloadJob, JobStatus, LinkType, ResolvedFile
+from app.schemas import CloudProgress, DownloadJob, JobStatus, LinkType, ResolvedFile
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
@@ -321,7 +321,7 @@ async def test_process_download_job_success_without_extract() -> None:
         assert job.completed_files == 1
         assert job.progress_percent == 100.0
         assert job.error is None
-        mock_resolve.assert_called_once_with("https://rapidgator.net/file/123")
+        mock_resolve.assert_called_once_with("https://rapidgator.net/file/123", on_progress=ANY)
         mock_download.assert_called_once_with(
             "https://cdn.rd.com/file1.iso",
             output_dir="/downloads",
@@ -1165,7 +1165,7 @@ async def test_multipart_rar_concurrent_completion_extracts_once(tmp_path: Path)
 
     download_barrier = asyncio.Barrier(2)
 
-    async def fake_resolve(url: str) -> list[ResolvedFile]:
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
         if "r1" in url:
             return [ResolvedFile(url="https://cdn.rd.com/race.part01.rar", filename="race.part01.rar")]
         return [ResolvedFile(url="https://cdn.rd.com/race.part02.rar", filename="race.part02.rar")]
@@ -1220,7 +1220,7 @@ async def test_concurrent_downloads_respect_limit_and_run_in_parallel(tmp_path: 
     peak_active = 0
     entered_two = asyncio.Event()
 
-    async def fake_resolve(url: str) -> list[ResolvedFile]:
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
         name = url.split("?")[-1]
         return [ResolvedFile(url=f"https://cdn.rd.com/{name}.bin", filename=f"{name}.bin")]
 
@@ -1265,7 +1265,7 @@ async def test_concurrent_downloads_failure_and_cancellation_do_not_stall_siblin
 
     cancel_started = asyncio.Event()
 
-    async def fake_resolve(url: str) -> list[ResolvedFile]:
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
         name = url.split("?")[-1]
         return [ResolvedFile(url=f"https://cdn.rd.com/{name}.bin", filename=f"{name}.bin")]
 
@@ -1358,6 +1358,98 @@ def test_update_settings_rejects_invalid_concurrency() -> None:
     for bad_val in (0, -1):
         res = client.put("/api/settings", json={"max_concurrent_downloads": bad_val})
         assert res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_process_download_job_emits_cloud_progress_sse_and_sets_debrid_url() -> None:
+    """Verify intermediate cloud caching progress streams via EVENT_BUS and clears before download."""
+    job = DownloadJob(
+        job_id="job-cloud-sse",
+        source_url="magnet:?xt=urn:btih:abcdef123456",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-cloud-sse"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+    q = EVENT_BUS.subscribe()
+
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
+        assert on_progress is not None
+        on_progress(
+            CloudProgress(
+                status="downloading",
+                progress=99.8,
+                speed=184320,
+                speed_display="180 KB/s",
+                seeders=7,
+                filename="Release.mkv",
+                debrid_url="https://real-debrid.com/torrents",
+            )
+        )
+        return [ResolvedFile(url="https://cdn.rd.com/Release.mkv", filename="Release.mkv", filesize=2048)]
+
+    try:
+        with (
+            patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock, side_effect=fake_resolve),
+            patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, return_value="/downloads/Release.mkv"),
+        ):
+            await process_download_job("job-cloud-sse", "test_rd_key", settings)
+
+        events: list[str] = []
+        while not q.empty():
+            events.append(q.get_nowait())
+
+        joined = "\n".join(events)
+        assert '"cloud_status": "downloading"' in joined
+        assert '"cloud_progress": 99.8' in joined
+        assert '"cloud_speed": "180 KB/s"' in joined
+        assert '"cloud_seeders": 7' in joined
+        assert '"debrid_url": "https://real-debrid.com/torrents"' in joined
+
+        assert job.status == JobStatus.COMPLETED
+        assert job.debrid_url == "https://real-debrid.com/torrents"
+        assert job.cloud_status is None
+        assert job.cloud_progress is None
+        assert job.cloud_speed is None
+        assert job.cloud_seeders is None
+    finally:
+        EVENT_BUS.unsubscribe(q)
+
+
+def test_retry_job_resets_cloud_fields_and_preserves_requeue() -> None:
+    """Verify POST /api/status/{job_id}/retry clears stale cloud_* and download_speed fields."""
+    store = get_job_store()
+    job = DownloadJob(
+        job_id="job-retry-cloud",
+        source_url="magnet:?xt=urn:btih:retrycloud",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+        status=JobStatus.FAILED,
+        error="Stalled",
+        progress_percent=42.5,
+        download_speed="2 MB/s",
+        debrid_url="https://real-debrid.com/torrents",
+        cloud_status="downloading",
+        cloud_progress=42.5,
+        cloud_speed="180 KB/s",
+        cloud_seeders=2,
+    )
+    store.upsert_job(job)
+    JOBS["job-retry-cloud"] = job
+
+    with patch("app.main.process_download_job"):
+        resp = client.post("/api/status/job-retry-cloud/retry")
+        assert resp.status_code == 202
+        data = resp.json()
+        assert data["status"] == "queued"
+        assert data["progress_percent"] == 0.0
+        assert data["download_speed"] is None
+        assert data["cloud_status"] is None
+        assert data["cloud_progress"] is None
+        assert data["cloud_speed"] is None
+        assert data["cloud_seeders"] is None
+        assert data["debrid_url"] == "https://real-debrid.com/torrents"
+        assert data["error"] is None
 
 
 

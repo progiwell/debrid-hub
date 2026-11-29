@@ -3,12 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+from time import monotonic
 from typing import Any
 
 import httpx
 
-from app.debrid.base import BaseDebridProvider, classify_url
-from app.schemas import LinkType, ResolvedFile
+from app.debrid.base import (
+    BaseDebridProvider,
+    CloudProgressCallback,
+    classify_url,
+    format_cloud_speed,
+    get_provider_manager_url,
+)
+from app.schemas import CloudProgress, LinkType, ResolvedFile
+
+
+async def _emit_progress(
+    on_progress: CloudProgressCallback | None,
+    update: CloudProgress,
+) -> None:
+    """Invoke a sync or async progress callback safely."""
+    if on_progress is None:
+        return
+    result = on_progress(update)
+    if inspect.isawaitable(result):
+        await result
 
 
 class RealDebridProvider(BaseDebridProvider):
@@ -85,17 +105,29 @@ class RealDebridProvider(BaseDebridProvider):
         response = await self._request("GET", f"/torrents/info/{torrent_id}")
         return response.json()
 
+    def get_manager_url(self, link_type: LinkType | str) -> str:
+        """Return the Real-Debrid web manager URL for the given link type."""
+        return get_provider_manager_url("realdebrid", link_type)
+
     async def resolve_to_direct_files(
         self,
         url: str,
-        poll_interval: float = 1.0,
-        max_attempts: int = 60,
+        poll_interval: float = 2.0,
+        max_attempts: int | None = None,
+        stall_timeout: float = 180.0,
+        max_timeout: float = 1800.0,
+        on_progress: CloudProgressCallback | None = None,
     ) -> list[ResolvedFile]:
         """Resolve magnet URI or hoster link into direct CDN URLs with filename metadata."""
         if self._client is None:
             async with self:
                 return await self.resolve_to_direct_files(
-                    url, poll_interval=poll_interval, max_attempts=max_attempts
+                    url,
+                    poll_interval=poll_interval,
+                    max_attempts=max_attempts,
+                    stall_timeout=stall_timeout,
+                    max_timeout=max_timeout,
+                    on_progress=on_progress,
                 )
 
         link_type = classify_url(url)
@@ -106,6 +138,15 @@ class RealDebridProvider(BaseDebridProvider):
                 raise RuntimeError(f"No download URL in Real-Debrid response: {result}")
             filename = result.get("filename")
             filesize = result.get("filesize")
+            await _emit_progress(
+                on_progress,
+                CloudProgress(
+                    status="downloaded",
+                    progress=100.0,
+                    filename=filename,
+                    debrid_url=self.get_manager_url(LinkType.HOSTER),
+                ),
+            )
             return [ResolvedFile(url=download_url, filename=filename, filesize=filesize)]
 
         # Magnet flow
@@ -118,21 +159,75 @@ class RealDebridProvider(BaseDebridProvider):
 
         await self.select_files(torrent_id, files="all")
 
+        active_states = {"downloading", "compressing", "uploading"}
         terminal_error_states = {"magnet_error", "error", "virus", "dead"}
         info: dict[str, Any] = {}
+        started_at = monotonic()
+        last_activity_at = started_at
+        last_progress = -1.0
+        stalled_attempts = 0
+        manager_url = self.get_manager_url(link_type)
 
-        for _ in range(max_attempts):
+        while True:
             info = await self.get_torrent_info(torrent_id)
-            status = info.get("status")
+            status = str(info.get("status") or "")
+            raw_progress = info.get("progress")
+            raw_speed = info.get("speed")
+            raw_seeders = info.get("seeders")
+            filename = info.get("filename") or info.get("original_filename")
+
+            progress_val = float(raw_progress) if raw_progress is not None else None
+            speed_int = int(raw_speed) if raw_speed is not None else None
+            seeders_int = int(raw_seeders) if raw_seeders is not None else None
+
+            await _emit_progress(
+                on_progress,
+                CloudProgress(
+                    status=status or None,
+                    progress=progress_val,
+                    speed=speed_int,
+                    speed_display=format_cloud_speed(speed_int),
+                    seeders=seeders_int,
+                    filename=filename,
+                    debrid_url=manager_url,
+                ),
+            )
+
             if status == "downloaded":
                 break
             if status in terminal_error_states:
                 raise RuntimeError(f"Torrent {torrent_id} failed with status: {status}")
+
+            is_progressing = False
+            if progress_val is not None and progress_val > last_progress:
+                last_progress = progress_val
+                is_progressing = True
+
+            speed_positive = speed_int is not None and speed_int > 0
+            now = monotonic()
+            if status in active_states and (
+                is_progressing or speed_positive or status in {"compressing", "uploading"}
+            ):
+                last_activity_at = now
+                stalled_attempts = 0
+            else:
+                stalled_attempts += 1
+
+            if now - started_at >= max_timeout:
+                raise TimeoutError(
+                    f"Torrent {torrent_id} did not finish downloading within timeout ({int(max_timeout)}s, last status: {status})"
+                )
+            if max_attempts is not None:
+                if stalled_attempts >= max_attempts:
+                    raise TimeoutError(
+                        f"Torrent {torrent_id} did not finish downloading within timeout (last status: {status})"
+                    )
+            elif now - last_activity_at >= stall_timeout:
+                raise TimeoutError(
+                    f"Torrent {torrent_id} did not finish downloading within timeout (stalled for {int(stall_timeout)}s, last status: {status})"
+                )
+
             await asyncio.sleep(poll_interval)
-        else:
-            raise TimeoutError(
-                f"Torrent {torrent_id} did not finish downloading within timeout (last status: {info.get('status')})"
-            )
 
         links = info.get("links", [])
         semaphore = asyncio.Semaphore(5)
