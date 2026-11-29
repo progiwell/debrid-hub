@@ -127,7 +127,7 @@ class SettingsUpdateRequest(BaseModel):
     download_dir: str | None = None
     aria2c_max_connections: int | None = None
     aria2c_split: int | None = None
-    max_concurrent_downloads: int | None = None
+    max_concurrent_downloads: int | None = Field(default=None, ge=1)
     auto_extract: bool | None = None
     cleanup_after_extract: bool | None = None
 

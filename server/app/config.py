@@ -26,7 +26,7 @@ class Settings:
     download_dir: str = os.getenv("DOWNLOAD_DIR", "/downloads")
     aria2c_max_connections: int = int(os.getenv("ARIA2C_MAX_CONNECTIONS", "16"))
     aria2c_split: int = int(os.getenv("ARIA2C_SPLIT", "16"))
-    max_concurrent_downloads: int = int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "3"))
+    max_concurrent_downloads: int = max(1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "3")))
     auto_extract: bool = os.getenv("AUTO_EXTRACT", "true").lower() in ("1", "true", "yes")
     cleanup_after_extract: bool = os.getenv("CLEANUP_AFTER_EXTRACT", "true").lower() in (
         "1",
@@ -52,7 +52,7 @@ def load_settings() -> Settings:
         download_dir=os.getenv("DOWNLOAD_DIR", "/downloads"),
         aria2c_max_connections=int(os.getenv("ARIA2C_MAX_CONNECTIONS", "16")),
         aria2c_split=int(os.getenv("ARIA2C_SPLIT", "16")),
-        max_concurrent_downloads=int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "3")),
+        max_concurrent_downloads=max(1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "3"))),
         auto_extract=os.getenv("AUTO_EXTRACT", "true").lower() in ("1", "true", "yes"),
         cleanup_after_extract=os.getenv("CLEANUP_AFTER_EXTRACT", "true").lower()
         in ("1", "true", "yes"),
