@@ -131,6 +131,10 @@
     background: var(--primary-hover);
   }
 
+  a.btn-secondary {
+    @apply px-4 py-2 rounded-md font-semibold text-[13px] cursor-pointer transition-all duration-150 inline-flex items-center justify-center gap-1.5 border no-underline;
+  }
+
   .btn-secondary {
     background: var(--btn-secondary);
     color: var(--heading);
@@ -280,6 +284,77 @@
 
   .progress-bar-fill.extracting {
     background: var(--purple);
+  }
+
+  progress.progress-bar-native {
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    display: block;
+    width: 100%;
+    height: 8px;
+    margin: 10px 0;
+    --progress-bar-radius: 1e5px;
+    --progress-bar-fill: var(--primary);
+    --progress-bar-indeterminate-size: 30%;
+    --progress-bar-indeterminate-animation-duration: 1.5s;
+    border-radius: var(--progress-bar-radius);
+    background: var(--btn-secondary);
+    container-type: inline-size;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    progress.progress-bar-native {
+      --progress-bar-indeterminate-animation-duration: 10s;
+    }
+  }
+
+  progress.progress-bar-native.active {
+    --progress-bar-fill: linear-gradient(90deg, #2563eb, #3b82f6);
+  }
+
+  progress.progress-bar-native.extracting {
+    --progress-bar-fill: var(--purple);
+  }
+
+  progress.progress-bar-native:indeterminate {
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+  }
+
+  progress.progress-bar-native:dir(rtl):indeterminate {
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+  }
+
+  progress.progress-bar-native::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.progress-bar-native::-webkit-progress-value {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  progress.progress-bar-native::-moz-progress-bar {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  @keyframes progress-bar-indeterminate {
+    from,
+    to {
+      inline-size: var(--progress-bar-indeterminate-size);
+      margin-right: auto;
+    }
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 100cqi;
+    }
   }
 
   .job-meta {

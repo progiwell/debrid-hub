@@ -1249,6 +1249,74 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  async function retryJob(jobId: string, btn: HTMLButtonElement): Promise<void> {
+    const originalText = btn.textContent || "🔁 Retry";
+    btn.disabled = true;
+    btn.textContent = "Retrying...";
+
+    const settings = await getStoredSettings();
+    if (!settings.serverEndpoint) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+      showStatus("Server Endpoint not configured.", "error");
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (settings.apiKey) headers["X-API-Key"] = settings.apiKey;
+      const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5000) : undefined;
+      const response = await fetch(
+        `${settings.serverEndpoint}/api/status/${encodeURIComponent(jobId)}/retry`,
+        { method: "POST", headers, signal }
+      );
+
+      if (!response.ok) {
+        const errData = (await response.json().catch(() => null)) as { detail?: string } | null;
+        const detail = errData?.detail || `HTTP ${response.status}`;
+        btn.disabled = false;
+        btn.textContent = originalText;
+        showStatus(`🔴 Retry failed: ${detail}`, "error");
+        return;
+      }
+
+      const updated = (await response.json()) as DownloadJob;
+      upsertQueueJob(updated);
+      renderQueue(queueJobs);
+      notifyBadgeUpdate();
+      showStatus("🔁 Job re-queued for retry.", "info");
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+      const perm = await checkMissingFirefoxPermission(settings.serverEndpoint);
+      if (perm.missing) {
+        promptFirefoxPermissionAction(
+          perm,
+          `🔴 Retry blocked: Firefox requires permission to connect to ${perm.hostname}.`,
+          "error",
+          showStatusWithAction,
+          showStatus,
+          (hostname) => {
+            showStatus(`🟢 Permission granted for ${hostname}! Please retry again.`, "success");
+          }
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : "Failed to retry job";
+        showStatus(`🔴 Retry failed: ${msg}`, "error");
+      }
+    }
+  }
+
+  queueList?.addEventListener("click", (e: MouseEvent) => {
+    const rawTarget = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+    if (!rawTarget) return;
+    const btn = rawTarget.closest<HTMLButtonElement>('button[data-action="retry"][data-job-id]');
+    if (!btn) return;
+    const jobId = btn.dataset.jobId;
+    if (!jobId) return;
+    void retryJob(jobId, btn);
+  });
+
   refreshQueueBtn?.addEventListener("click", () => {
     void fetchQueue();
   });

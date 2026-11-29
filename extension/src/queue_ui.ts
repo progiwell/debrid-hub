@@ -83,32 +83,91 @@ export const STATUS_FILTERS: Record<
   },
 };
 
+export function formatCloudProgress(job: DownloadJob): string | null {
+  if (job.status !== "resolving_debrid") return null;
+  if (
+    job.cloud_progress == null &&
+    !job.cloud_status &&
+    !job.cloud_speed &&
+    job.cloud_seeders == null
+  ) {
+    return null;
+  }
+
+  const rawStatus = (job.cloud_status || "").toLowerCase();
+  let label = "⚡ Cloud Caching";
+  if (rawStatus === "queued") {
+    label = "⏳ Cloud Queued";
+  } else if (rawStatus === "magnet_conversion") {
+    label = "🧲 Converting Magnet";
+  } else if (rawStatus === "compressing" || rawStatus === "uploading") {
+    label = "📦 Cloud Packaging";
+  }
+
+  const parts: string[] = [];
+  if (typeof job.cloud_progress === "number" && Number.isFinite(job.cloud_progress)) {
+    const pct = Math.min(Math.max(job.cloud_progress, 0), 100);
+    parts.push(`${pct.toFixed(1)}%`);
+  }
+  if (job.cloud_speed) {
+    parts.push(job.cloud_speed);
+  }
+  if (
+    typeof job.cloud_seeders === "number" &&
+    Number.isFinite(job.cloud_seeders) &&
+    job.cloud_seeders >= 0
+  ) {
+    parts.push(`${job.cloud_seeders} ${job.cloud_seeders === 1 ? "seeder" : "seeders"}`);
+  }
+
+  return parts.length > 0 ? `${label}: ${parts.join(" • ")}` : label;
+}
+
 export function renderJobCardHtml(job: DownloadJob, currentQueueScope: QueueScope): string {
   const status = job.status || "queued";
   const statusClass = `badge-${status}`;
   const statusLabel = status.replace("_", " ");
   const displayName = resolveDisplayFilename(job);
   const errorHtml = job.error ? `<div class="job-error">⚠️ ${escapeHtml(job.error)}</div>` : "";
+  const safeId = escapeHtml(job.job_id);
 
-  const rawPct = Number(job.progress_percent);
+  const isResolving = status === "resolving_debrid";
+  const rawPct = isResolving && typeof job.cloud_progress === "number"
+    ? Number(job.cloud_progress)
+    : Number(job.progress_percent);
   const pct = Number.isFinite(rawPct) ? Math.min(Math.max(rawPct, 0), 100) : 0;
   const completedFiles = Number(job.completed_files) || 0;
   const totalFiles = Number(job.total_files) || 1;
-  const showBar = ["downloading", "extracting", "completed"].includes(status);
+  const showBar = ["resolving_debrid", "downloading", "extracting", "completed"].includes(status);
   const speedHtml =
     status === "downloading" && job.download_speed ? ` • ⚡ ${escapeHtml(job.download_speed)}` : "";
+  const cloudText = isResolving ? formatCloudProgress(job) : null;
+  const isIndeterminate = isResolving && job.cloud_progress == null;
+
+  const progressElement = isIndeterminate
+    ? `<progress class="job-progress resolving" max="100" aria-label="Cloud caching progress"></progress>`
+    : `<progress class="job-progress ${isResolving ? "resolving" : ""}" max="100" value="${pct}" aria-label="${isResolving ? "Cloud caching progress" : "Download progress"}"></progress>`;
+
+  const progressInfoHtml = isResolving
+    ? `<div class="progress-info"><span class="cloud-progress-text">${escapeHtml(cloudText || "Resolving via Debrid...")}</span></div>`
+    : `<div class="progress-info">
+        <span>${completedFiles} / ${totalFiles} file(s)${speedHtml}</span>
+        <span>${pct}%</span>
+      </div>`;
 
   const progressBarHtml = showBar
     ? `
-      <div class="progress-container">
-        <div class="progress-bar" style="width: ${pct}%;"></div>
-      </div>
-      <div class="progress-info">
-        <span>${completedFiles} / ${totalFiles} file(s)${speedHtml}</span>
-        <span>${pct}%</span>
-      </div>
+      ${progressElement}
+      ${progressInfoHtml}
     `
     : "";
+
+  const actionsHtml =
+    status === "failed"
+      ? `<div class="job-actions">
+          <button type="button" class="btn-retry" data-action="retry" data-job-id="${safeId}">🔁 Retry</button>
+        </div>`
+      : "";
 
   const originBadge = formatOriginBadge(job.source);
   const typeBadge = formatTypeBadge(job.link_type);
@@ -124,6 +183,7 @@ export function renderJobCardHtml(job: DownloadJob, currentQueueScope: QueueScop
       <div class="job-filename">${escapeHtml(displayName)}</div>
       ${progressBarHtml}
       ${errorHtml}
+      ${actionsHtml}
     </div>
   `;
 }
