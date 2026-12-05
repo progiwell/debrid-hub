@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Debrid Hub
 
-> Last Updated: 2026-12-04
+> Last Updated: 2026-12-05
 
 ## Store Listing
 
@@ -15,28 +15,35 @@ Send magnet links, .torrent files, info-hashes, and file hoster URLs straight to
 **Detailed Description** [REQUIRED]
 <!-- Plain text with line breaks for copy-paste directly into Chrome Web Store & Firefox Add-ons. -->
 ```text
-Send magnet links, .torrent files, info-hashes, and supported file hoster URLs directly to your self-hosted Debrid Hub server from your browser.
+Send magnet links, .torrent files, info-hashes, and supported file hoster URLs straight from your browser to your self-hosted Debrid Hub server—all in a couple of clicks.
 
-Note: Requires a running self-hosted Debrid Hub server (free, open-source Docker container available at https://github.com/progiwell/debrid-hub).
+Stop juggling bulky desktop download managers, separate torrent bridges, and manual file extraction. Debrid Hub connects to your personal Debrid service inside a single ultra-lightweight Docker container (<50 MB RAM) that handles magnets, torrents, hoster links, Click'n'Load containers, and automatic archive extraction in one place.
+
+Note: Requires a self-hosted Debrid Hub server running on your NAS, home server, or local machine (free, open-source Docker container available at https://github.com/progiwell/debrid-hub).
+
+WHY DEBRID HUB
+• One Lightweight Stack — Replaces separate hoster downloaders and Debrid torrent clients with one tiny container built for Synology NAS, Unraid, Raspberry Pi, and home servers—with built-in torrent client API compatibility for *arr automation stacks.
+• Minimal Clicks — Send links straight to your server without copying URLs, pasting into web portals, or running a heavy desktop app.
+• Full-Speed Automated Downloads — Resolves links through your personal Debrid account, downloads directly to your server folders, and automatically unpacks split RAR archives.
 
 FEATURES
 • Right-Click Capture — Send magnet links, info-hashes, selected text, or hoster links to your server from any page's context menu.
-• One-Click Page Detection — Automatically recognizes supported file hoster pages you open and displays a quick-send button in the popup.
-• Click'n'Load Support — Intercepts Click'n'Load submissions so container links flow straight into your server queue instead of failing on dead local ports.
-• Multi-Link & Torrent Upload — Paste multiple links at once, specify an optional download subfolder, or drag and drop local .torrent files.
-• Live Queue & Completion Alerts — Monitor active resolving, downloading, and extraction progress in real time, retry failed jobs, and receive desktop notifications when files finish saving.
-• Multi-Server Profiles — Save and switch between multiple self-hosted endpoints (local LAN, Tailscale, or reverse proxy) with optional API key authentication.
+• One-Click Page Detection — Recognizes supported file hoster pages you open and displays a quick-send button in the popup.
+• Click'n'Load Support — Captures Click'n'Load links directly in your browser so you never need a separate desktop helper running in the background.
+• Batch Links & .Torrent Upload — Paste multiple URLs at once, route downloads to custom subfolders, or drag and drop local .torrent files.
+• Live Queue & Completion Alerts — Track resolving, downloading, and extraction progress in real time for both your browser links and automated *arr server jobs, retry failed jobs, and get optional desktop notifications when files finish saving.
+• Multi-Server Profiles — Save and switch between multiple servers (LAN, Tailscale, or reverse proxy) with optional API key authentication.
 
 HOW TO USE
-1. Deploy the free self-hosted Debrid Hub container on your NAS, home server, or VPS.
-2. Click the Debrid Hub toolbar icon and open the Settings tab to enter your server URL (and optional API auth secret).
-3. Right-click any supported link or open the Add tab to paste URLs or drop a .torrent file.
+1. Run the free open-source Debrid Hub Docker container on your NAS, home server, or local machine (setup guide at https://github.com/progiwell/debrid-hub).
+2. Click the Debrid Hub toolbar icon and open Settings to enter your server URL (and optional API auth secret).
+3. Right-click any supported link, click a Click'n'Load button, or open the Add tab to paste links or drop a .torrent file.
 
 PRIVACY
 Debrid Hub never collects personal data, browsing history, or usage analytics. Your server address, optional API key, browser label, and notification preferences stay stored locally in your browser and are sent only to the Debrid Hub server you configure.
 
 PERMISSIONS
-• Access data on websites you visit — Needed only to capture Click'n'Load form submissions on download pages you interact with and to send requests to the self-hosted server URL you configure.
+• Access data on websites you visit — Needed only to capture Click'n'Load form submissions on pages you interact with and to connect to the self-hosted server URL you configure.
 • Context menus — Adds the "Download with Debrid Hub" option when you right-click links, selections, or supported file pages.
 • Notifications — Displays optional desktop alerts when downloads queue or complete.
 • Storage — Saves your server profiles, browser identifier, and notification preferences locally in your browser.
@@ -45,7 +52,7 @@ PERMISSIONS
 SUPPORT
 Found a bug or need setup help? Visit https://github.com/progiwell/debrid-hub/issues or email support@progiwell.com.
 
-Version 0.2.0 — Initial public release with multi-server profiles, Click'n'Load capture, .torrent upload, live queue monitoring, failed-job retry, and Firefox/Chrome support.
+Version 0.2.0 — Initial public release with multi-server profiles, Click'n'Load capture, .torrent upload, live queue monitoring, failed-job retry, and Chrome/Firefox support.
 ```
 
 **Category** [REQUIRED]
@@ -91,19 +98,19 @@ English
 
 ### Data Collection
 
-**Does the extension collect user data?** No
+**Does the extension collect user data?** Yes — strictly local or sent only to the user's own self-hosted server (Authentication information, Website content)
 
 | Data Type | Collected? | Transmitted Off-Device? | Purpose | Shared with Third Parties? |
 |-----------|-----------|------------------------|---------|---------------------------|
 | Personally identifiable info | No | No | — | No |
 | Health info | No | No | — | No |
 | Financial info | No | No | — | No |
-| Authentication info | Stored locally only (`X-API-Key` for user's own server) | Sent only to the user's self-hosted server URL | Optional auth with user's server | No |
+| Authentication info | Yes (optional local `X-API-Key`) | Sent only to the user's self-hosted server URL | Optional auth with user's server | No |
 | Personal communications | No | No | — | No |
 | Location | No | No | — | No |
 | Web history | No | No | — | No |
 | User activity | No | No | — | No |
-| Website content | User-selected links / Click'n'Load payloads only | Sent only to the user's self-hosted server URL | Queue requested downloads | No |
+| Website content | Yes (user-selected links / Click'n'Load payloads only) | Sent only to the user's self-hosted server URL | Queue requested downloads | No |
 
 ### Data Use Certification
 - [x] Data is NOT sold to third parties
