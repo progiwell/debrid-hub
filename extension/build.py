@@ -192,7 +192,7 @@ def package_extensions(output_dir=None):
     with zipfile.ZipFile(firefox_xpi, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(FIREFOX_DIR / "manifest.json", "manifest.json")
         for rel_path in [*SHARED_FILES, *ICON_FILES]:
-            zf.write(EXT_DIR / rel_path, rel_path)
+            zf.write(FIREFOX_DIR / rel_path, rel_path)
     print(f"✓ Packaged Firefox add-on: {firefox_xpi}")
 
 
