@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import shutil
+import struct
 import subprocess
 import zipfile
 from pathlib import Path
@@ -20,6 +21,12 @@ SHARED_FILES = [
     "popup.html",
     "popup.js",
     "url_parser.js",
+]
+
+ICON_FILES = [
+    "icons/icon-16.png",
+    "icons/icon-48.png",
+    "icons/icon-128.png",
 ]
 
 
@@ -60,21 +67,35 @@ def build_frontend():
 
 
 def sync_firefox_dir():
-    """Copy shared and compiled assets as regular files into extension/firefox/.
+    """Copy shared, compiled, and icon assets as regular files into extension/firefox/.
 
     Firefox blocks moz-extension:// loads for symlinks that resolve outside the
     unpacked add-on root directory, so every asset must be a regular file copy.
     """
     FIREFOX_DIR.mkdir(parents=True, exist_ok=True)
-    for fname in SHARED_FILES:
-        src = EXT_DIR / fname
+    for rel_path in [*SHARED_FILES, *ICON_FILES]:
+        src = EXT_DIR / rel_path
         if not src.exists():
-            raise FileNotFoundError(f"Missing compiled extension asset: {src}")
-        target = FIREFOX_DIR / fname
+            raise FileNotFoundError(f"Missing extension asset: {src}")
+        target = FIREFOX_DIR / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_symlink() or target.exists():
             target.unlink()
         shutil.copy2(src, target)
     print("✓ Synced extension/firefox/ assets successfully.")
+
+
+def _validate_icon_png(path: Path, expected_size: int) -> None:
+    """Verify icon PNG exists as a regular non-symlink file with exact square pixel dimensions."""
+    assert path.exists(), f"Missing icon asset: {path}"
+    assert not path.is_symlink(), f"Icon asset must be a regular file, not a symlink: {path}"
+    assert path.is_file(), f"Icon asset is not a regular file: {path}"
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24, f"Invalid PNG header: {path}"
+    width, height = struct.unpack(">II", data[16:24])
+    assert (width, height) == (expected_size, expected_size), (
+        f"Icon {path} dimensions {width}x{height} != {expected_size}x{expected_size}"
+    )
 
 
 def validate_manifests():
@@ -129,6 +150,18 @@ def validate_manifests():
         "Firefox manifest CSP must NOT include upgrade-insecure-requests (breaks plain HTTP LAN/Tailscale endpoints)"
     )
 
+    for label, root_dir, manifest_data in (
+        ("Chrome", EXT_DIR, chrome_data),
+        ("Firefox", FIREFOX_DIR, firefox_data),
+    ):
+        for section_name, icon_map in (
+            ("icons", manifest_data.get("icons", {})),
+            ("action.default_icon", manifest_data.get("action", {}).get("default_icon", {})),
+        ):
+            assert icon_map, f"{label} manifest missing {section_name}"
+            for size_key, rel_path in icon_map.items():
+                _validate_icon_png(root_dir / rel_path, int(size_key))
+
     for fname in SHARED_FILES:
         ff_asset = FIREFOX_DIR / fname
         assert ff_asset.exists(), f"Missing Firefox extension asset: {ff_asset}"
@@ -150,16 +183,16 @@ def package_extensions(output_dir=None):
     chrome_zip = out_dir / "debrid-hub-chrome.zip"
     with zipfile.ZipFile(chrome_zip, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(EXT_DIR / "manifest.json", "manifest.json")
-        for fname in SHARED_FILES:
-            zf.write(EXT_DIR / fname, fname)
+        for rel_path in [*SHARED_FILES, *ICON_FILES]:
+            zf.write(EXT_DIR / rel_path, rel_path)
     print(f"✓ Packaged Chrome extension: {chrome_zip}")
 
     # 2. Package Firefox XPI
     firefox_xpi = out_dir / "debrid-hub-firefox.xpi"
     with zipfile.ZipFile(firefox_xpi, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(FIREFOX_DIR / "manifest.json", "manifest.json")
-        for fname in SHARED_FILES:
-            zf.write(EXT_DIR / fname, fname)
+        for rel_path in [*SHARED_FILES, *ICON_FILES]:
+            zf.write(FIREFOX_DIR / rel_path, rel_path)
     print(f"✓ Packaged Firefox add-on: {firefox_xpi}")
 
 

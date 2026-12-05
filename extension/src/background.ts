@@ -19,8 +19,7 @@ import {
 } from "./url_parser";
 
 const CONTEXT_MENU_ID = "download-to-server";
-const NOTIFICATION_ICON =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const NOTIFICATION_ICON = "icons/icon-128.png";
 const ALARM_NAME = "pollServerStatus";
 const ACTIVE_STATUSES: readonly string[] = ["queued", "resolving_debrid", "downloading", "extracting"];
 const VALID_TABS: readonly PopupTab[] = ["jobs", "add", "settings"];
