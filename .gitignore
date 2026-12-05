@@ -45,5 +45,6 @@ dist/
 /extension/firefox/popup.html
 /extension/firefox/popup.js
 /extension/firefox/popup.css
+/extension/firefox/icons/
 /server/app/static/dashboard.js
 /server/app/static/dashboard.css
