@@ -136,6 +136,25 @@ def _validate_icon_png(path: Path, expected_size: int) -> None:
     )
 
 
+def _validate_gecko_settings(gecko_cfg: dict) -> None:
+    """Validate Firefox Gecko ID, minimum version (>= 140.0), and data_collection_permissions."""
+    assert isinstance(gecko_cfg, dict) and gecko_cfg.get("id"), "Firefox manifest must include gecko ID"
+    raw_min_ver = gecko_cfg.get("strict_min_version")
+    try:
+        min_ver = float(str(raw_min_ver))
+    except (TypeError, ValueError) as exc:
+        raise AssertionError(
+            f"Firefox manifest must declare numeric gecko.strict_min_version >= 140.0 (got {raw_min_ver!r})"
+        ) from exc
+    assert min_ver >= 140.0, f"Firefox gecko.strict_min_version must be >= 140.0 (got {raw_min_ver!r})"
+
+    dcp = gecko_cfg.get("data_collection_permissions")
+    req_dcp = dcp.get("required") if isinstance(dcp, dict) else None
+    assert isinstance(req_dcp, list) and set(req_dcp) == {"websiteContent", "authenticationInfo"} and len(req_dcp) == 2, (
+        "Firefox manifest must declare data_collection_permissions.required as ['websiteContent', 'authenticationInfo']"
+    )
+
+
 def validate_manifests():
     """Verify both Chrome and Firefox manifests and assets for compliance."""
     chrome_manifest_path = EXT_DIR / "manifest.json"
@@ -178,13 +197,7 @@ def validate_manifests():
     assert "scripts" in firefox_bg, "Firefox manifest must use scripts"
     assert "service_worker" not in firefox_bg, "Firefox manifest must NOT use service_worker (disabled in Firefox)"
     gecko_cfg = firefox_data.get("browser_specific_settings", {}).get("gecko", {})
-    assert gecko_cfg.get("id"), "Firefox manifest must include gecko ID"
-    assert gecko_cfg.get("strict_min_version"), "Firefox manifest must declare gecko.strict_min_version"
-    dcp = gecko_cfg.get("data_collection_permissions", {})
-    req_dcp = dcp.get("required") if isinstance(dcp, dict) else None
-    assert isinstance(req_dcp, list) and len(req_dcp) > 0 and all(isinstance(x, str) and x for x in req_dcp), (
-        "Firefox manifest must declare browser_specific_settings.gecko.data_collection_permissions.required"
-    )
+    _validate_gecko_settings(gecko_cfg)
 
     firefox_csp = firefox_data.get("content_security_policy", {}).get("extension_pages", "")
     assert "script-src 'self'" in firefox_csp, (
@@ -253,13 +266,13 @@ def package_firefox_source(output_dir=None):
         for rel_path in SOURCE_FILES:
             src_path = REPO_ROOT / rel_path
             if not src_path.is_file():
-                raise FileNotFoundError(f"Missing required source file for AMO archive: {src_path}")
+                raise FileNotFoundError(f"Missing required source file for AMO archive: {rel_path}")
             zf.write(src_path, rel_path)
 
         for rel_dir in SOURCE_DIRS:
             dir_path = REPO_ROOT / rel_dir
             if not dir_path.is_dir():
-                raise FileNotFoundError(f"Missing required source directory for AMO archive: {dir_path}")
+                raise FileNotFoundError(f"Missing required source directory for AMO archive: {rel_dir}")
             for file_path in sorted(dir_path.rglob("*")):
                 if not file_path.is_file():
                     continue

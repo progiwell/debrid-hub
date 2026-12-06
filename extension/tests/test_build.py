@@ -96,6 +96,25 @@ class TestExtensionBuild(unittest.TestCase):
             ["websiteContent", "authenticationInfo"],
         )
 
+    def test_validate_gecko_settings_rejects_invalid_min_version_and_permissions(self) -> None:
+        valid = {
+            "id": "debrid-hub@progiwell.com",
+            "strict_min_version": "140.0",
+            "data_collection_permissions": {"required": ["websiteContent", "authenticationInfo"]},
+        }
+        extension_build._validate_gecko_settings(valid)
+
+        with self.assertRaises(AssertionError):
+            extension_build._validate_gecko_settings({**valid, "strict_min_version": "109.0"})
+
+        with self.assertRaises(AssertionError):
+            extension_build._validate_gecko_settings({**valid, "data_collection_permissions": {}})
+
+        with self.assertRaises(AssertionError):
+            extension_build._validate_gecko_settings(
+                {**valid, "data_collection_permissions": {"required": ["none"]}}
+            )
+
     def test_package_firefox_source_outputs_reproducible_sources(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             out_dir = Path(tmpdir)
