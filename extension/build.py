@@ -141,12 +141,12 @@ def _validate_gecko_settings(gecko_cfg: dict) -> None:
     assert isinstance(gecko_cfg, dict) and gecko_cfg.get("id"), "Firefox manifest must include gecko ID"
     raw_min_ver = gecko_cfg.get("strict_min_version")
     try:
-        min_ver = float(str(raw_min_ver))
+        version_parts = tuple(int(part) for part in str(raw_min_ver).strip().split("."))
     except (TypeError, ValueError) as exc:
         raise AssertionError(
             f"Firefox manifest must declare numeric gecko.strict_min_version >= 140.0 (got {raw_min_ver!r})"
         ) from exc
-    assert min_ver >= 140.0, f"Firefox gecko.strict_min_version must be >= 140.0 (got {raw_min_ver!r})"
+    assert version_parts >= (140,), f"Firefox gecko.strict_min_version must be >= 140.0 (got {raw_min_ver!r})"
 
     dcp = gecko_cfg.get("data_collection_permissions")
     req_dcp = dcp.get("required") if isinstance(dcp, dict) else None
@@ -293,10 +293,6 @@ def main():
     parser.add_argument("--validate", action="store_true", help="Validate manifests")
     parser.add_argument("--no-build", action="store_true", help="Skip TypeScript/Tailwind compilation step")
     args = parser.parse_args()
-
-    if args.package_source and not (args.sync or args.package or args.validate):
-        package_firefox_source()
-        return
 
     if not args.no_build:
         build_frontend()

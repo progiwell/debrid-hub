@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from pathlib import Path
 import struct
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BUILD_SCRIPT = REPO_ROOT / "extension" / "build.py"
@@ -103,6 +103,7 @@ class TestExtensionBuild(unittest.TestCase):
             "data_collection_permissions": {"required": ["websiteContent", "authenticationInfo"]},
         }
         extension_build._validate_gecko_settings(valid)
+        extension_build._validate_gecko_settings({**valid, "strict_min_version": "140.0.1"})
 
         with self.assertRaises(AssertionError):
             extension_build._validate_gecko_settings({**valid, "strict_min_version": "109.0"})
