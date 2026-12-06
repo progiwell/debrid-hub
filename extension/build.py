@@ -29,6 +29,44 @@ ICON_FILES = [
     "icons/icon-128.png",
 ]
 
+SOURCE_FILES = [
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "LICENSE",
+    "scripts/build_frontend.mjs",
+    "extension/build.py",
+    "extension/manifest.json",
+    "extension/firefox/manifest.json",
+    "extension/popup.html",
+]
+
+SOURCE_DIRS = [
+    "extension/src",
+    "extension/icons",
+]
+
+AMO_BUILD_NOTES = """# Reproducible Extension Build Instructions (Mozilla AMO)
+
+Debrid Hub compiles its TypeScript (`extension/src/*.ts`) and Tailwind CSS
+(`extension/src/styles.css`) sources into `extension/*.js` and `extension/popup.css`,
+then copies runtime assets into `extension/firefox/` to create `debrid-hub-firefox.xpi`.
+
+## Prerequisites
+- Node.js v22+ (tested with Node 24) and npm
+- Python 3.11+
+
+## Build Commands
+```bash
+npm ci
+npm run build:ext
+python3 extension/build.py --sync --validate --package --no-build
+```
+
+The resulting Firefox add-on package is written to:
+`dist/debrid-hub-firefox.xpi`
+"""
+
 
 def _resolve_npm() -> str:
     """Locate npm on PATH or in standard Homebrew Node@22/Node paths."""
@@ -98,6 +136,25 @@ def _validate_icon_png(path: Path, expected_size: int) -> None:
     )
 
 
+def _validate_gecko_settings(gecko_cfg: dict) -> None:
+    """Validate Firefox Gecko ID, minimum version (>= 140.0), and data_collection_permissions."""
+    assert isinstance(gecko_cfg, dict) and gecko_cfg.get("id"), "Firefox manifest must include gecko ID"
+    raw_min_ver = gecko_cfg.get("strict_min_version")
+    try:
+        version_parts = tuple(int(part) for part in str(raw_min_ver).strip().split("."))
+    except (TypeError, ValueError) as exc:
+        raise AssertionError(
+            f"Firefox manifest must declare numeric gecko.strict_min_version >= 140.0 (got {raw_min_ver!r})"
+        ) from exc
+    assert version_parts >= (140,), f"Firefox gecko.strict_min_version must be >= 140.0 (got {raw_min_ver!r})"
+
+    dcp = gecko_cfg.get("data_collection_permissions")
+    req_dcp = dcp.get("required") if isinstance(dcp, dict) else None
+    assert isinstance(req_dcp, list) and set(req_dcp) == {"websiteContent", "authenticationInfo"} and len(req_dcp) == 2, (
+        "Firefox manifest must declare data_collection_permissions.required as ['websiteContent', 'authenticationInfo']"
+    )
+
+
 def validate_manifests():
     """Verify both Chrome and Firefox manifests and assets for compliance."""
     chrome_manifest_path = EXT_DIR / "manifest.json"
@@ -135,11 +192,12 @@ def validate_manifests():
     assert "service_worker" in chrome_bg, "Chrome manifest must use service_worker"
     assert "scripts" not in chrome_bg, "Chrome manifest must NOT include scripts (violates MV3)"
 
-    # Firefox requirements: strictly scripts, no service_worker, gecko ID configured
+    # Firefox requirements: strictly scripts, no service_worker, gecko ID + data collection permissions configured
     firefox_bg = firefox_data.get("background", {})
     assert "scripts" in firefox_bg, "Firefox manifest must use scripts"
     assert "service_worker" not in firefox_bg, "Firefox manifest must NOT use service_worker (disabled in Firefox)"
-    assert "gecko" in firefox_data.get("browser_specific_settings", {}), "Firefox manifest must include gecko ID"
+    gecko_cfg = firefox_data.get("browser_specific_settings", {}).get("gecko", {})
+    _validate_gecko_settings(gecko_cfg)
 
     firefox_csp = firefox_data.get("content_security_policy", {}).get("extension_pages", "")
     assert "script-src 'self'" in firefox_csp, (
@@ -195,11 +253,43 @@ def package_extensions(output_dir=None):
             zf.write(FIREFOX_DIR / rel_path, rel_path)
     print(f"✓ Packaged Firefox add-on: {firefox_xpi}")
 
+    package_firefox_source(output_dir=out_dir)
+
+
+def package_firefox_source(output_dir=None):
+    """Package reproducible TypeScript/Tailwind source archive for Mozilla AMO review."""
+    out_dir = Path(output_dir) if output_dir else (REPO_ROOT / "dist")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    source_zip = out_dir / "debrid-hub-firefox-source.zip"
+    with zipfile.ZipFile(source_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for rel_path in SOURCE_FILES:
+            src_path = REPO_ROOT / rel_path
+            if not src_path.is_file():
+                raise FileNotFoundError(f"Missing required source file for AMO archive: {rel_path}")
+            zf.write(src_path, rel_path)
+
+        for rel_dir in SOURCE_DIRS:
+            dir_path = REPO_ROOT / rel_dir
+            if not dir_path.is_dir():
+                raise FileNotFoundError(f"Missing required source directory for AMO archive: {rel_dir}")
+            for file_path in sorted(dir_path.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                if file_path.name == ".DS_Store" or "__pycache__" in file_path.parts:
+                    continue
+                zf.write(file_path, str(file_path.relative_to(REPO_ROOT)).replace(os.sep, "/"))
+
+        zf.writestr("BUILD_FOR_AMO.md", AMO_BUILD_NOTES)
+    print(f"✓ Packaged Firefox source archive: {source_zip}")
+    return source_zip
+
 
 def main():
     parser = argparse.ArgumentParser(description="Extension build and sync helper")
     parser.add_argument("--sync", action="store_true", help="Sync Firefox assets")
-    parser.add_argument("--package", action="store_true", help="Package release zip/xpi into dist/")
+    parser.add_argument("--package", action="store_true", help="Package release zip/xpi/source into dist/")
+    parser.add_argument("--package-source", action="store_true", help="Package only Firefox AMO source zip into dist/")
     parser.add_argument("--validate", action="store_true", help="Validate manifests")
     parser.add_argument("--no-build", action="store_true", help="Skip TypeScript/Tailwind compilation step")
     args = parser.parse_args()
@@ -210,6 +300,8 @@ def main():
     validate_manifests()
     if args.package:
         package_extensions()
+    elif args.package_source:
+        package_firefox_source()
 
 
 if __name__ == "__main__":
