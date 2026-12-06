@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -85,6 +86,38 @@ class TestExtensionBuild(unittest.TestCase):
                     self.assertNotIn("CHROMEWEBSTORE.md", members)
                     self.assertNotIn(".DS_Store", members)
                     self.assertFalse(any(name.startswith("tests/") for name in members))
+
+    def test_firefox_manifest_declares_data_collection_permissions(self) -> None:
+        manifest = json.loads((extension_build.FIREFOX_DIR / "manifest.json").read_text(encoding="utf-8"))
+        gecko = manifest["browser_specific_settings"]["gecko"]
+        self.assertGreaterEqual(float(gecko["strict_min_version"]), 140.0)
+        self.assertEqual(
+            gecko["data_collection_permissions"]["required"],
+            ["websiteContent", "authenticationInfo"],
+        )
+
+    def test_package_firefox_source_outputs_reproducible_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir)
+            source_zip = extension_build.package_firefox_source(output_dir=out_dir)
+            self.assertTrue(source_zip.is_file())
+            with zipfile.ZipFile(source_zip, "r") as zf:
+                members = set(zf.namelist())
+                for required in (
+                    "package.json",
+                    "package-lock.json",
+                    "tsconfig.json",
+                    "scripts/build_frontend.mjs",
+                    "extension/src/background.ts",
+                    "extension/firefox/manifest.json",
+                    "extension/icons/icon-128.png",
+                    "BUILD_FOR_AMO.md",
+                ):
+                    self.assertIn(required, members)
+                self.assertFalse(any(m.startswith("node_modules/") for m in members))
+                self.assertFalse(any(m.startswith(".git/") for m in members))
+                self.assertFalse(any(m.startswith("dist/") for m in members))
+                self.assertFalse(any(m.endswith(".DS_Store") for m in members))
 
 
 if __name__ == "__main__":
