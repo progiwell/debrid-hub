@@ -93,7 +93,7 @@ Following the [TRaSH Guides](https://trash-guides.info/File-and-Folder-Structure
 
 ## 📦 Release Channels & Docker Image Tags
 
-Debrid Hub separates active integration (`main`) from stable production releases (`prod`):
+Debrid Hub separates active integration (`main`) from stable production releases (`prod`), publishing identical multi-arch (`linux/amd64`, `linux/arm64`) tags to GitHub Container Registry (`ghcr.io/progiwell/debrid-hub`) and mirrored to Docker Hub (`progiwell/debrid-hub`, searchable directly inside Synology Container Manager's Registry tab):
 
 | Channel / Tag | Source | Intended Use |
 | :--- | :--- | :--- |

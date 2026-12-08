@@ -35,7 +35,7 @@ debrid-hub/
 │   └── build_frontend.mjs           # Shared `esbuild` + `@tailwindcss/cli` bundler
 ├── .github/
 │   └── workflows/
-│       ├── docker-publish.yml       # Multi-arch GHCR Docker image build & publish
+│       ├── docker-publish.yml       # Multi-arch GHCR + Docker Hub mirror build & publish
 │       ├── pr_council.yml           # Automated PR Council review against linked GitHub Issue
 │       └── tests.yml                # Frontend build/tests & Pytest CI runner
 ├── server/                          # [FOLDER 1] Lean Server Docker Backend (Python FastAPI + Aria2c + Unrar)
