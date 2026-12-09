@@ -4,11 +4,44 @@ from __future__ import annotations
 
 import abc
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, Self
 
 import httpx
 
-from app.schemas import LinkType, ResolvedFile
+from app.schemas import CloudProgress, LinkType, ResolvedFile
+
+CloudProgressCallback = Callable[[CloudProgress], Awaitable[None] | None]
+
+
+def format_cloud_speed(speed_bps: float | None) -> str | None:
+    """Format raw bytes-per-second speed into a human-readable string."""
+    if speed_bps is None or speed_bps < 0:
+        return None
+    val = float(speed_bps)
+    if val < 1024:
+        return f"{round(val)} B/s"
+    for unit in ("KB/s", "MB/s", "GB/s"):
+        val /= 1024.0
+        if val < 1024.0 or unit == "GB/s":
+            formatted = f"{val:.1f}".rstrip("0").rstrip(".")
+            return f"{formatted} {unit}"
+    return None
+
+
+def get_provider_manager_url(provider_name: str, link_type: LinkType | str) -> str:
+    """Return the provider's web manager URL for a given link type."""
+    normalized = (provider_name or "").strip().lower()
+    lt = link_type.value if isinstance(link_type, LinkType) else str(link_type or "").strip().lower()
+    is_hoster = lt == LinkType.HOSTER.value
+
+    if normalized in ("realdebrid", "real-debrid", "rd"):
+        return "https://real-debrid.com/downloads" if is_hoster else "https://real-debrid.com/torrents"
+    if normalized == "torbox":
+        return "https://torbox.app/dashboard"
+    if normalized == "alldebrid":
+        return "https://alldebrid.com/links/" if is_hoster else "https://alldebrid.com/magnets/"
+    return "https://real-debrid.com/torrents"
 
 
 def is_info_hash(text: str) -> bool:
@@ -98,12 +131,19 @@ class BaseDebridProvider(abc.ABC):
         """Add a magnet link to the provider cloud."""
         raise NotImplementedError
 
+    def get_manager_url(self, link_type: LinkType | str) -> str:
+        """Return the web manager URL for inspecting items on this provider."""
+        return get_provider_manager_url("realdebrid", link_type)
+
     @abc.abstractmethod
     async def resolve_to_direct_files(
         self,
         url: str,
-        poll_interval: float = 1.0,
-        max_attempts: int = 60,
+        poll_interval: float = 2.0,
+        max_attempts: int | None = None,
+        stall_timeout: float = 180.0,
+        max_timeout: float = 1800.0,
+        on_progress: CloudProgressCallback | None = None,
     ) -> list[ResolvedFile]:
         """Resolve magnet URI or hoster link into direct CDN URLs with filename metadata."""
         raise NotImplementedError
@@ -111,12 +151,20 @@ class BaseDebridProvider(abc.ABC):
     async def resolve_to_direct_links(
         self,
         url: str,
-        poll_interval: float = 1.0,
-        max_attempts: int = 60,
+        poll_interval: float = 2.0,
+        max_attempts: int | None = None,
+        stall_timeout: float = 180.0,
+        max_timeout: float = 1800.0,
+        on_progress: CloudProgressCallback | None = None,
     ) -> list[str]:
         """Resolve either a magnet URI or hoster link into direct URLs."""
         files = await self.resolve_to_direct_files(
-            url, poll_interval=poll_interval, max_attempts=max_attempts
+            url,
+            poll_interval=poll_interval,
+            max_attempts=max_attempts,
+            stall_timeout=stall_timeout,
+            max_timeout=max_timeout,
+            on_progress=on_progress,
         )
         return [f.url for f in files]
 

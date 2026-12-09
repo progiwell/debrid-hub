@@ -164,11 +164,21 @@
       <div id="status-msg"></div>
     </section>
 
-    <footer class="mt-8 pt-4 border-t border-[var(--border)] text-xs text-[var(--text-muted)] flex justify-between items-center">
+    <footer class="mt-8 pt-4 border-t border-[var(--border)] text-xs text-[var(--text-muted)] flex justify-between items-center flex-wrap gap-2">
       <span>Debrid Hub v{{ version }} (<code class="bg-[var(--bg)] px-1 py-0.5 rounded text-[11px] font-mono text-[var(--heading)]">{{ commit }}</code>)</span>
-      <a href="https://github.com/progiwell/debrid-hub" target="_blank" rel="noopener noreferrer" class="text-[var(--text-muted)] hover:text-[var(--info)] transition-colors flex items-center gap-1">
-        GitHub
-      </a>
+      <div class="flex items-center gap-3">
+        <a href="https://github.com/progiwell/debrid-hub" target="_blank" rel="noopener noreferrer" class="text-[var(--text-muted)] hover:text-[var(--info)] transition-colors flex items-center gap-1">
+          GitHub
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="https://progiwell.com/donate" target="_blank" rel="noopener noreferrer" class="text-[var(--text-muted)] hover:text-[var(--info)] transition-colors flex items-center gap-1">
+          💖 Donate
+        </a>
+        <span aria-hidden="true">·</span>
+        <a href="https://ko-fi.com/progiwell" target="_blank" rel="noopener noreferrer" class="text-[var(--text-muted)] hover:text-[var(--info)] transition-colors flex items-center gap-1">
+          ☕ Ko-fi
+        </a>
+      </div>
     </footer>
   </div>
 

@@ -21,7 +21,7 @@ from app.main import (
     process_download_job,
     sanitize_subfolder,
 )
-from app.schemas import DownloadJob, JobStatus, LinkType, ResolvedFile
+from app.schemas import CloudProgress, DownloadJob, JobStatus, LinkType, ResolvedFile
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
@@ -321,7 +321,7 @@ async def test_process_download_job_success_without_extract() -> None:
         assert job.completed_files == 1
         assert job.progress_percent == 100.0
         assert job.error is None
-        mock_resolve.assert_called_once_with("https://rapidgator.net/file/123")
+        mock_resolve.assert_called_once_with("https://rapidgator.net/file/123", on_progress=ANY)
         mock_download.assert_called_once_with(
             "https://cdn.rd.com/file1.iso",
             output_dir="/downloads",
@@ -1165,7 +1165,7 @@ async def test_multipart_rar_concurrent_completion_extracts_once(tmp_path: Path)
 
     download_barrier = asyncio.Barrier(2)
 
-    async def fake_resolve(url: str) -> list[ResolvedFile]:
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
         if "r1" in url:
             return [ResolvedFile(url="https://cdn.rd.com/race.part01.rar", filename="race.part01.rar")]
         return [ResolvedFile(url="https://cdn.rd.com/race.part02.rar", filename="race.part02.rar")]
@@ -1196,6 +1196,260 @@ async def test_multipart_rar_concurrent_completion_extracts_once(tmp_path: Path)
         assert JOBS["job-r1"].status == JobStatus.COMPLETED
         assert JOBS["job-r2"].status == JobStatus.COMPLETED
         mock_ext.assert_called_once_with(p1_path, destination_dir=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_downloads_respect_limit_and_run_in_parallel(tmp_path: Path) -> None:
+    """Verify multiple jobs execute concurrently up to max_concurrent_downloads without exceeding it."""
+    settings = Settings(
+        auto_extract=False,
+        max_concurrent_downloads=2,
+        rd_api_key="test_rd_key",
+        download_dir=str(tmp_path),
+    )
+    job_ids = [f"job-conc-{i}" for i in range(5)]
+    for jid in job_ids:
+        JOBS[jid] = DownloadJob(
+            job_id=jid,
+            source_url=f"https://1fichier.com/?{jid}",
+            link_type=LinkType.HOSTER,
+            output_dir=str(tmp_path),
+        )
+
+    active = 0
+    peak_active = 0
+    entered_two = asyncio.Event()
+
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
+        name = url.split("?")[-1]
+        return [ResolvedFile(url=f"https://cdn.rd.com/{name}.bin", filename=f"{name}.bin")]
+
+    async def fake_download(url: str, output_dir: str | None = None, filename: str | None = None, on_progress=None) -> str:
+        nonlocal active, peak_active
+        active += 1
+        peak_active = max(peak_active, active)
+        if active == 2:
+            entered_two.set()
+        await asyncio.sleep(0.03)
+        active -= 1
+        return str(tmp_path / (filename or "file.bin"))
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock, side_effect=fake_resolve),
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        await asyncio.gather(*(process_download_job(jid, "test_rd_key", settings) for jid in job_ids))
+
+    assert entered_two.is_set(), "Expected at least 2 jobs to run concurrently"
+    assert peak_active == 2
+    assert all(JOBS[jid].status == JobStatus.COMPLETED for jid in job_ids)
+    assert get_download_semaphore(2).active_count == 0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_downloads_failure_and_cancellation_do_not_stall_siblings(tmp_path: Path) -> None:
+    """Verify failing or cancelled jobs release semaphore slots and do not stall sibling jobs."""
+    settings = Settings(
+        auto_extract=False,
+        max_concurrent_downloads=2,
+        rd_api_key="test_rd_key",
+        download_dir=str(tmp_path),
+    )
+    for jid in ("job-fail", "job-cancel", "job-ok-1", "job-ok-2"):
+        JOBS[jid] = DownloadJob(
+            job_id=jid,
+            source_url=f"https://1fichier.com/?{jid}",
+            link_type=LinkType.HOSTER,
+            output_dir=str(tmp_path),
+        )
+
+    cancel_started = asyncio.Event()
+
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
+        name = url.split("?")[-1]
+        return [ResolvedFile(url=f"https://cdn.rd.com/{name}.bin", filename=f"{name}.bin")]
+
+    async def fake_download(url: str, output_dir: str | None = None, filename: str | None = None, on_progress=None) -> str:
+        if "job-fail" in url:
+            raise RuntimeError("Simulated download failure")
+        if "job-cancel" in url:
+            cancel_started.set()
+            await asyncio.sleep(5)
+        await asyncio.sleep(0.02)
+        return str(tmp_path / (filename or "file.bin"))
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock, side_effect=fake_resolve),
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        t_fail = asyncio.create_task(process_download_job("job-fail", "test_rd_key", settings))
+        t_cancel = asyncio.create_task(process_download_job("job-cancel", "test_rd_key", settings))
+        await cancel_started.wait()
+        t_cancel.cancel()
+        t_ok1 = asyncio.create_task(process_download_job("job-ok-1", "test_rd_key", settings))
+        t_ok2 = asyncio.create_task(process_download_job("job-ok-2", "test_rd_key", settings))
+
+        results = await asyncio.gather(t_fail, t_cancel, t_ok1, t_ok2, return_exceptions=True)
+
+    assert isinstance(results[1], asyncio.CancelledError)
+    assert JOBS["job-fail"].status == JobStatus.FAILED
+    assert JOBS["job-cancel"].status == JobStatus.FAILED
+    assert JOBS["job-cancel"].error == "Job cancelled"
+    assert JOBS["job-ok-1"].status == JobStatus.COMPLETED
+    assert JOBS["job-ok-2"].status == JobStatus.COMPLETED
+    assert len(ACTIVE_TASKS) == 0
+    assert get_download_semaphore(2).active_count == 0
+
+
+@pytest.mark.asyncio
+async def test_dynamic_semaphore_runtime_resize_prevents_oversubscription_and_wakes_waiters(tmp_path: Path) -> None:
+    """Verify resizing DynamicSemaphore does not bypass in-flight slots and wakes waiters on increase."""
+    sem = get_download_semaphore(2)
+    await sem.acquire()
+    await sem.acquire()
+    assert sem.active_count == 2
+
+    # Shrink limit to 1 while 2 jobs are active; a 3rd waiter must wait until active < 1
+    await sem.set_limit(1)
+    acquired_third = False
+
+    async def acquire_third() -> None:
+        nonlocal acquired_third
+        await sem.acquire()
+        acquired_third = True
+
+    waiter = asyncio.create_task(acquire_third())
+    await asyncio.sleep(0.02)
+    assert not acquired_third
+
+    # Releasing 1st slot leaves active=1 (still >= limit 1), so 3rd must still wait
+    await sem.release()
+    await asyncio.sleep(0.02)
+    assert not acquired_third
+
+    # Releasing 2nd slot drops active=0 (< 1), allowing 3rd to acquire
+    await sem.release()
+    await asyncio.wait_for(waiter, timeout=1.0)
+    assert acquired_third
+    await sem.release()
+
+    # Increasing limit wakes blocked waiters immediately
+    await sem.acquire()
+    acquired_second = False
+
+    async def acquire_second() -> None:
+        nonlocal acquired_second
+        await sem.acquire()
+        acquired_second = True
+
+    waiter2 = asyncio.create_task(acquire_second())
+    await asyncio.sleep(0.02)
+    assert not acquired_second
+    await sem.set_limit(2)
+    await asyncio.wait_for(waiter2, timeout=1.0)
+    assert acquired_second
+    await sem.release()
+    await sem.release()
+
+
+def test_update_settings_rejects_invalid_concurrency() -> None:
+    """Verify PUT /api/settings rejects max_concurrent_downloads < 1."""
+    client = TestClient(app)
+    for bad_val in (0, -1):
+        res = client.put("/api/settings", json={"max_concurrent_downloads": bad_val})
+        assert res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_process_download_job_emits_cloud_progress_sse_and_sets_debrid_url() -> None:
+    """Verify intermediate cloud caching progress streams via EVENT_BUS and clears before download."""
+    job = DownloadJob(
+        job_id="job-cloud-sse",
+        source_url="magnet:?xt=urn:btih:abcdef123456",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-cloud-sse"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+    q = EVENT_BUS.subscribe()
+
+    async def fake_resolve(url: str, on_progress=None) -> list[ResolvedFile]:
+        assert on_progress is not None
+        on_progress(
+            CloudProgress(
+                status="downloading",
+                progress=99.8,
+                speed=184320,
+                speed_display="180 KB/s",
+                seeders=7,
+                filename="Release.mkv",
+                debrid_url="https://real-debrid.com/torrents",
+            )
+        )
+        return [ResolvedFile(url="https://cdn.rd.com/Release.mkv", filename="Release.mkv", filesize=2048)]
+
+    try:
+        with (
+            patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock, side_effect=fake_resolve),
+            patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, return_value="/downloads/Release.mkv"),
+        ):
+            await process_download_job("job-cloud-sse", "test_rd_key", settings)
+
+        events: list[str] = []
+        while not q.empty():
+            events.append(q.get_nowait())
+
+        joined = "\n".join(events)
+        assert '"cloud_status": "downloading"' in joined
+        assert '"cloud_progress": 99.8' in joined
+        assert '"cloud_speed": "180 KB/s"' in joined
+        assert '"cloud_seeders": 7' in joined
+        assert '"debrid_url": "https://real-debrid.com/torrents"' in joined
+
+        assert job.status == JobStatus.COMPLETED
+        assert job.debrid_url == "https://real-debrid.com/torrents"
+        assert job.cloud_status is None
+        assert job.cloud_progress is None
+        assert job.cloud_speed is None
+        assert job.cloud_seeders is None
+    finally:
+        EVENT_BUS.unsubscribe(q)
+
+
+def test_retry_job_resets_cloud_fields_and_preserves_requeue() -> None:
+    """Verify POST /api/status/{job_id}/retry clears stale cloud_* and download_speed fields."""
+    store = get_job_store()
+    job = DownloadJob(
+        job_id="job-retry-cloud",
+        source_url="magnet:?xt=urn:btih:retrycloud",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+        status=JobStatus.FAILED,
+        error="Stalled",
+        progress_percent=42.5,
+        download_speed="2 MB/s",
+        debrid_url="https://real-debrid.com/torrents",
+        cloud_status="downloading",
+        cloud_progress=42.5,
+        cloud_speed="180 KB/s",
+        cloud_seeders=2,
+    )
+    store.upsert_job(job)
+    JOBS["job-retry-cloud"] = job
+
+    with patch("app.main.process_download_job"):
+        resp = client.post("/api/status/job-retry-cloud/retry")
+        assert resp.status_code == 202
+        data = resp.json()
+        assert data["status"] == "queued"
+        assert data["progress_percent"] == 0.0
+        assert data["download_speed"] is None
+        assert data["cloud_status"] is None
+        assert data["cloud_progress"] is None
+        assert data["cloud_speed"] is None
+        assert data["cloud_seeders"] is None
+        assert data["debrid_url"] == "https://real-debrid.com/torrents"
+        assert data["error"] is None
 
 
 

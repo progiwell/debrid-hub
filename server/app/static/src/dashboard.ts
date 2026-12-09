@@ -102,16 +102,77 @@ function resolveJobTitle(job: DownloadJob): string {
   return job.source_url || job.job_id;
 }
 
+export function isSafeHttpUrl(url: string | null | undefined): boolean {
+  return /^https?:\/\//i.test((url || "").trim());
+}
+
+export function resolveDebridUrl(job: DownloadJob): string | null {
+  if (typeof job.debrid_url === "string" && job.debrid_url.trim()) {
+    return isSafeHttpUrl(job.debrid_url) ? job.debrid_url.trim() : null;
+  }
+  const lt = (job.link_type || "").toLowerCase();
+  return lt === "hoster" ? "https://real-debrid.com/downloads" : "https://real-debrid.com/torrents";
+}
+
+export function formatCloudProgress(job: DownloadJob): string | null {
+  if (job.status !== "resolving_debrid") return null;
+  if (
+    job.cloud_progress == null &&
+    !job.cloud_status &&
+    !job.cloud_speed &&
+    job.cloud_seeders == null
+  ) {
+    return null;
+  }
+
+  const rawStatus = (job.cloud_status || "").toLowerCase();
+  let label = "⚡ Cloud Caching";
+  if (rawStatus === "queued") {
+    label = "⏳ Cloud Queued";
+  } else if (rawStatus === "magnet_conversion") {
+    label = "🧲 Converting Magnet";
+  } else if (rawStatus === "compressing" || rawStatus === "uploading") {
+    label = "📦 Cloud Packaging";
+  }
+
+  const parts: string[] = [];
+  if (typeof job.cloud_progress === "number" && Number.isFinite(job.cloud_progress)) {
+    const pct = Math.min(Math.max(job.cloud_progress, 0), 100);
+    parts.push(`${pct.toFixed(1)}%`);
+  }
+  if (job.cloud_speed) {
+    parts.push(job.cloud_speed);
+  }
+  if (
+    typeof job.cloud_seeders === "number" &&
+    Number.isFinite(job.cloud_seeders) &&
+    job.cloud_seeders >= 0
+  ) {
+    parts.push(`${job.cloud_seeders} ${job.cloud_seeders === 1 ? "seeder" : "seeders"}`);
+  }
+
+  return parts.length > 0 ? `${label}: ${parts.join(" • ")}` : label;
+}
+
 export function renderJobCardHtml(job: DownloadJob): string {
   const title = resolveJobTitle(job);
   const statusClass = `badge-${job.status}`;
-  const rawPct = Number(job.progress_percent);
+  const isResolving = job.status === "resolving_debrid";
+  const rawPct =
+    isResolving && typeof job.cloud_progress === "number"
+      ? Number(job.cloud_progress)
+      : Number(job.progress_percent);
   const pct = Number.isFinite(rawPct) ? Math.min(Math.max(rawPct, 0), 100) : 0;
   const isActive = ["downloading", "resolving_debrid"].includes(job.status);
   const isExtracting = job.status === "extracting";
   const isFailed = job.status === "failed";
+  const isIndeterminate = isResolving && job.cloud_progress == null;
   const safeId = escapeHtml(job.job_id);
 
+  const debridUrl = resolveDebridUrl(job);
+  const debridLinkBtn = debridUrl
+    ? `<a href="${escapeHtml(debridUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm" data-action="debrid-link">🌐 View on Debrid</a>`
+    : "";
   const retryBtn = isFailed
     ? `<button type="button" class="btn-secondary btn-sm" data-action="retry" data-job-id="${safeId}">🔁 Retry</button>`
     : "";
@@ -133,6 +194,15 @@ export function renderJobCardHtml(job: DownloadJob): string {
     job.status === "downloading" && job.download_speed
       ? `<span class="text-[var(--info)] font-semibold mr-2">⚡ ${escapeHtml(job.download_speed)}</span>`
       : "";
+  const cloudText = isResolving ? formatCloudProgress(job) : null;
+  const rightMetaHtml = isResolving
+    ? `<span class="text-[var(--info)] font-semibold">${escapeHtml(cloudText || "Resolving via Debrid...")}</span>`
+    : `<span>${speedHtml}${filesInfo}</span>`;
+
+  const progressClass = `progress-bar-native${isActive ? " active" : ""}${isExtracting ? " extracting" : ""}`;
+  const progressBarHtml = isIndeterminate
+    ? `<progress class="${progressClass}" max="100" aria-label="Cloud caching progress"></progress>`
+    : `<progress class="${progressClass}" max="100" value="${pct}" aria-label="${isResolving ? "Cloud caching progress" : "Download progress"}"></progress>`;
 
   return `
     <div class="job-card" id="card-${safeId}">
@@ -143,16 +213,14 @@ export function renderJobCardHtml(job: DownloadJob): string {
         </div>
         <span class="status-badge ${escapeHtml(statusClass)}">${escapeHtml(job.status.replace("_", " "))}</span>
       </div>
-      <div class="progress-bar-wrap">
-        <div class="progress-bar-fill ${isActive ? "active" : ""} ${isExtracting ? "extracting" : ""}" style="width: ${pct}%;"></div>
-      </div>
+      ${progressBarHtml}
       <div class="job-meta">
         <span>📁 ${escapeHtml(job.output_dir)}</span>
-        <span>${speedHtml}${filesInfo}</span>
+        ${rightMetaHtml}
       </div>
       ${extractedHtml}
       ${errorHtml}
-      <div class="job-actions">${retryBtn}${deleteBtn}</div>
+      <div class="job-actions">${debridLinkBtn}${retryBtn}${deleteBtn}</div>
     </div>
   `;
 }
@@ -425,15 +493,29 @@ if (dropzone && fileInput) {
   });
 }
 
-async function retryJob(jobId: string): Promise<void> {
+async function retryJob(jobId: string, btn?: HTMLButtonElement): Promise<void> {
+  const originalText = btn?.textContent || "🔁 Retry";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Retrying...";
+  }
   try {
     const res = await fetch(`/api/status/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
     if (!res.ok) {
-      const data = (await res.json()) as { detail?: string };
-      throw new Error(data.detail || "Retry failed");
+      const data = (await res.json().catch(() => null)) as { detail?: string } | null;
+      throw new Error(data?.detail || `Retry failed (HTTP ${res.status})`);
+    }
+    const updated = (await res.json().catch(() => null)) as DownloadJob | null;
+    if (updated && updated.job_id) {
+      upsertJob(updated);
+      renderFilteredJobs();
     }
     await loadJobs();
   } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     alert(`Failed to retry job: ${msg}`);
   }
@@ -452,14 +534,14 @@ async function deleteJob(jobId: string): Promise<void> {
 }
 
 jobsContainer?.addEventListener("click", (e: MouseEvent) => {
-  const rawTarget = e.target;
-  if (!(rawTarget instanceof Element)) return;
+  const rawTarget = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+  if (!rawTarget) return;
   const btn = rawTarget.closest<HTMLButtonElement>("button[data-action][data-job-id]");
   if (!btn) return;
   const action = btn.dataset.action;
   const jobId = btn.dataset.jobId;
   if (!jobId) return;
-  if (action === "retry") void retryJob(jobId);
+  if (action === "retry") void retryJob(jobId, btn);
   else if (action === "delete") void deleteJob(jobId);
 });
 

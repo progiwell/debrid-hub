@@ -28,6 +28,11 @@ export interface DownloadJob {
   completed_files?: number;
   progress_percent?: number;
   download_speed?: string | null;
+  debrid_url?: string | null;
+  cloud_status?: string | null;
+  cloud_progress?: number | null;
+  cloud_speed?: string | null;
+  cloud_seeders?: number | null;
   error?: string | null;
   category?: string | null;
   source?: string | null;

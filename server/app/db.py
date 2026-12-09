@@ -64,6 +64,11 @@ class JobStore:
                     completed_files INTEGER NOT NULL DEFAULT 0,
                     progress_percent REAL NOT NULL DEFAULT 0.0,
                     download_speed TEXT,
+                    debrid_url TEXT,
+                    cloud_status TEXT,
+                    cloud_progress REAL,
+                    cloud_speed TEXT,
+                    cloud_seeders INTEGER,
                     error TEXT,
                     category TEXT,
                     source TEXT,
@@ -91,6 +96,16 @@ class JobStore:
                 self._conn.execute("ALTER TABLE jobs ADD COLUMN info_hash TEXT;")
             if "download_speed" not in columns:
                 self._conn.execute("ALTER TABLE jobs ADD COLUMN download_speed TEXT;")
+            if "debrid_url" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN debrid_url TEXT;")
+            if "cloud_status" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN cloud_status TEXT;")
+            if "cloud_progress" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN cloud_progress REAL;")
+            if "cloud_speed" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN cloud_speed TEXT;")
+            if "cloud_seeders" not in columns:
+                self._conn.execute("ALTER TABLE jobs ADD COLUMN cloud_seeders INTEGER;")
 
             self._conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);")
             self._conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at);")
@@ -112,6 +127,11 @@ class JobStore:
             completed_files=row["completed_files"],
             progress_percent=row["progress_percent"],
             download_speed=row["download_speed"] if "download_speed" in keys else None,
+            debrid_url=row["debrid_url"] if "debrid_url" in keys else None,
+            cloud_status=row["cloud_status"] if "cloud_status" in keys else None,
+            cloud_progress=row["cloud_progress"] if "cloud_progress" in keys else None,
+            cloud_speed=row["cloud_speed"] if "cloud_speed" in keys else None,
+            cloud_seeders=row["cloud_seeders"] if "cloud_seeders" in keys else None,
             error=row["error"],
             category=row["category"] if "category" in keys else None,
             source=row["source"] if "source" in keys else None,
@@ -134,10 +154,12 @@ class JobStore:
             INSERT INTO jobs (
                 job_id, source_url, link_type, status,
                 resolved_urls_json, output_dir, filenames_json, extracted_files_json,
-                total_files, completed_files, progress_percent, download_speed, error,
+                total_files, completed_files, progress_percent, download_speed,
+                debrid_url, cloud_status, cloud_progress, cloud_speed, cloud_seeders,
+                error,
                 category, source, client_id, client_name, info_hash,
                 created_at, updated_at, completed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(job_id) DO UPDATE SET
                 source_url=excluded.source_url,
                 link_type=excluded.link_type,
@@ -150,6 +172,11 @@ class JobStore:
                 completed_files=excluded.completed_files,
                 progress_percent=excluded.progress_percent,
                 download_speed=excluded.download_speed,
+                debrid_url=excluded.debrid_url,
+                cloud_status=excluded.cloud_status,
+                cloud_progress=excluded.cloud_progress,
+                cloud_speed=excluded.cloud_speed,
+                cloud_seeders=excluded.cloud_seeders,
                 error=excluded.error,
                 category=excluded.category,
                 source=excluded.source,
@@ -172,6 +199,11 @@ class JobStore:
             job.completed_files,
             job.progress_percent,
             job.download_speed,
+            job.debrid_url,
+            job.cloud_status,
+            job.cloud_progress,
+            job.cloud_speed,
+            job.cloud_seeders,
             job.error,
             job.category,
             job.source,

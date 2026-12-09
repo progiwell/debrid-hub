@@ -2,7 +2,12 @@
   "manifest_version": 3,
   "name": "Debrid Hub",
   "version": "0.2.0",
-  "description": "Send Magnet links, .torrent files, Info-Hashes, and File Hoster URLs into Debrid Hub.",
+  "description": "Send magnet links, .torrent files, info-hashes, and file hoster URLs straight to your self-hosted Debrid Hub server.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "contextMenus",
     "storage",
@@ -18,7 +23,12 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Debrid Hub"
+    "default_title": "Debrid Hub",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "content_scripts": [
     {

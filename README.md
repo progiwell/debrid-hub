@@ -1,5 +1,7 @@
 # 🚀 Debrid Hub & Browser Extension (`debrid-hub`)
 
+[![Donate on Ko-fi](https://img.shields.io/badge/Donate-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/progiwell)
+
 A unified, lightweight Real-Debrid hub replacing fragmented legacy tools (JDownloader 2 + RDT-Client + multiple browser extensions). Torrent files, Magnet links, Info-Hashes, and File Hoster URLs go into **Debrid Hub**, get resolved via your Debrid service, and come back to be downloaded (`aria2c`), extracted (`unrar`), and organized directly on your Debrid Hub server:
 1. **`server/`**: A lean Alpine Docker daemon (`<50MB` RAM) running Python FastAPI + `aria2c` + `unrar` for high-speed multi-connection downloads and automatic archive extraction directly to local or shared storage.
 2. **`extension/`**: A Manifest V3 Chrome/Firefox extension providing a 1-click context menu ("Download with Debrid Hub"), magnet/hoster auto-detection, active tab file page detection, and Click'n'Load (`127.0.0.1:9666`) interception over LAN/Tailscale.
@@ -91,7 +93,7 @@ Following the [TRaSH Guides](https://trash-guides.info/File-and-Folder-Structure
 
 ## 📦 Release Channels & Docker Image Tags
 
-Debrid Hub separates active integration (`main`) from stable production releases (`prod`):
+Debrid Hub separates active integration (`main`) from stable production releases (`prod`), publishing identical multi-arch (`linux/amd64`, `linux/arm64`) tags to GitHub Container Registry (`ghcr.io/progiwell/debrid-hub`) and mirrored to Docker Hub (`progiwell/debrid-hub`, searchable directly inside Synology Container Manager's Registry tab):
 
 | Channel / Tag | Source | Intended Use |
 | :--- | :--- | :--- |

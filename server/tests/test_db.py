@@ -325,3 +325,44 @@ def test_client_identity_persistence(store: JobStore) -> None:
     assert updated.client_name == "Work Laptop"
 
 
+def test_cloud_progress_and_debrid_url_persistence(store: JobStore) -> None:
+    """Verify debrid_url and cloud_* progress fields persist and clear cleanly."""
+    job = DownloadJob(
+        job_id="job-cloud",
+        source_url="magnet:?xt=urn:btih:cloud123",
+        link_type=LinkType.MAGNET,
+        status=JobStatus.RESOLVING_DEBRID,
+        output_dir="/downloads",
+        debrid_url="https://real-debrid.com/torrents",
+        cloud_status="downloading",
+        cloud_progress=99.8,
+        cloud_speed="180 KB/s",
+        cloud_seeders=7,
+    )
+    store.upsert_job(job)
+
+    retrieved = store.get_job("job-cloud")
+    assert retrieved is not None
+    assert retrieved.debrid_url == "https://real-debrid.com/torrents"
+    assert retrieved.cloud_status == "downloading"
+    assert retrieved.cloud_progress == 99.8
+    assert retrieved.cloud_speed == "180 KB/s"
+    assert retrieved.cloud_seeders == 7
+
+    # Clear transient cloud progress on download start while keeping debrid_url
+    job.status = JobStatus.DOWNLOADING
+    job.cloud_status = None
+    job.cloud_progress = None
+    job.cloud_speed = None
+    job.cloud_seeders = None
+    store.upsert_job(job)
+
+    updated = store.get_job("job-cloud")
+    assert updated is not None
+    assert updated.debrid_url == "https://real-debrid.com/torrents"
+    assert updated.cloud_status is None
+    assert updated.cloud_progress is None
+    assert updated.cloud_speed is None
+    assert updated.cloud_seeders is None
+
+
