@@ -43,6 +43,7 @@ debrid-hub/
 │   ├── docker-compose.yml           # Docker Compose specification
 │   ├── docker-entrypoint.sh         # Container entrypoint with graceful SIGTERM handling
 │   ├── deploy.sh                    # Graceful deployment & update script
+│   ├── DOCKERHUB.md                 # Docker Hub repository overview (synced via CI)
 │   ├── README.md                    # Server deployment & API usage guide (Issue #5)
 │   ├── requirements.txt             # Production Python dependencies (fastapi, uvicorn, httpx, pydantic)
 │   ├── requirements-dev.txt         # Test/lint dependencies (pytest, pytest-asyncio, pytest-cov, ruff)
