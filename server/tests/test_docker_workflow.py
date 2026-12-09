@@ -78,6 +78,14 @@ def test_dockerhub_overview_markdown_is_valid_and_opsec_clean() -> None:
     assert "progiwell/debrid-hub:latest" in content
     assert "https://progiwell.com/tools/debrid-hub/" in content
     assert "GPL-3.0" in content
+    cws_url = "https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb"
+    amo_url = "https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/"
+    assert cws_url in content
+    assert amo_url in content
+
+    readme_content = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert cws_url in readme_content
+    assert amo_url in readme_content
 
     relative_links = re.findall(r"\]\((?!https?://|#)", content)
     assert relative_links == []

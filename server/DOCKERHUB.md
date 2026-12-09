@@ -4,6 +4,8 @@ A lightweight, self-hosted Debrid download manager (**< 50 MB RAM**) built on Al
 
 - **Website & Guide:** https://progiwell.com/tools/debrid-hub/
 - **Release Status:** https://progiwell.com/status/
+- **Chrome Extension:** https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb
+- **Firefox Extension:** https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/
 - **Source Code & Docs:** https://github.com/progiwell/debrid-hub
 - **Unraid Template:** https://github.com/progiwell/unraid-templates
 - **Issues & Support:** https://github.com/progiwell/debrid-hub/issues
