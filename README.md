@@ -1,10 +1,10 @@
 # 🚀 Debrid Hub & Browser Extension (`debrid-hub`)
 
-[![Donate on Ko-fi](https://img.shields.io/badge/Donate-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/progiwell)
+[![Donate on Ko-fi](https://img.shields.io/badge/Donate-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/progiwell) [![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Install-4285F4?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb) [![Firefox Add-ons](https://img.shields.io/badge/Firefox%20Add--ons-Install-FF7139?logo=firefox&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/)
 
 A unified, lightweight Real-Debrid hub replacing fragmented legacy tools (JDownloader 2 + RDT-Client + multiple browser extensions). Torrent files, Magnet links, Info-Hashes, and File Hoster URLs go into **Debrid Hub**, get resolved via your Debrid service, and come back to be downloaded (`aria2c`), extracted (`unrar`), and organized directly on your Debrid Hub server:
 1. **`server/`**: A lean Alpine Docker daemon (`<50MB` RAM) running Python FastAPI + `aria2c` + `unrar` for high-speed multi-connection downloads and automatic archive extraction directly to local or shared storage.
-2. **`extension/`**: A Manifest V3 Chrome/Firefox extension providing a 1-click context menu ("Download with Debrid Hub"), magnet/hoster auto-detection, active tab file page detection, and Click'n'Load (`127.0.0.1:9666`) interception over LAN/Tailscale.
+2. **`extension/`**: A Manifest V3 Chrome/Firefox extension ([Chrome Web Store](https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb) • [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/)) providing a 1-click context menu ("Download with Debrid Hub"), magnet/hoster auto-detection, active tab file page detection, and Click'n'Load (`127.0.0.1:9666`) interception over LAN/Tailscale.
 
 ---
 
