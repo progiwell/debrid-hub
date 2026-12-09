@@ -1,0 +1,50 @@
+# Debrid Hub
+
+A lightweight, self-hosted Debrid download manager (**< 50 MB RAM**) built on Alpine Linux with FastAPI, `aria2c` multi-connection chunking, automatic archive extraction (`.rar`, `.zip`, `.7z`), persistent SQLite queue recovery, and a built-in Web Dashboard + Chrome/Firefox browser extension.
+
+- **Website & Guide:** https://progiwell.com/tools/debrid-hub/
+- **Release Status:** https://progiwell.com/status/
+- **Source Code & Docs:** https://github.com/progiwell/debrid-hub
+- **Unraid Template:** https://github.com/progiwell/unraid-templates
+- **Issues & Support:** https://github.com/progiwell/debrid-hub/issues
+
+## Supported Architectures
+
+`linux/amd64` and `linux/arm64` (Synology NAS, Unraid, TrueNAS SCALE, Proxmox, Raspberry Pi, Linux).
+
+## Image Tags
+
+- `latest` — Stable production releases (`prod` branch and `v*.*.*` releases)
+- `edge` — Latest development builds (`main` branch)
+- `vX.Y.Z` — Pinned semantic versions (`vX.Y.Z`, `X.Y.Z`, and `X.Y`)
+
+## Quick Start (`docker-compose.yml`)
+
+```yaml
+services:
+  debrid-hub:
+    image: progiwell/debrid-hub:latest
+    container_name: debrid-hub
+    restart: unless-stopped
+    ports:
+      - "38415:8080"
+    environment:
+      - RD_API_KEY=your_real_debrid_api_token
+      - PUID=1000
+      - PGID=1000
+      - UMASK=002
+      - ARIA2C_MAX_CONNECTIONS=16
+      - ARIA2C_SPLIT=16
+      - AUTO_EXTRACT=true
+      - CLEANUP_AFTER_EXTRACT=true
+    volumes:
+      - /path/to/downloads:/downloads
+      - /path/to/config:/config
+    mem_limit: 256m
+```
+
+Open `http://<your-nas-ip>:38415` to access the Web Dashboard and configure settings persistently without editing `.env` files.
+
+## Legal & License
+
+Open-source under **GPL-3.0** ([LICENSE](https://github.com/progiwell/debrid-hub/blob/main/LICENSE)). Debrid Hub is a general-purpose, client-side API interface and self-hosted download manager for lawful personal and self-hosted file transfers; users are solely responsible for all URLs, credentials, and files processed.
