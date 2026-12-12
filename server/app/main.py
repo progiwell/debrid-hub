@@ -25,7 +25,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import StreamingResponse
 
@@ -866,6 +866,28 @@ def load_settings_template() -> str:
     """Load settings HTML template from disk."""
     template_path = TEMPLATES_DIR / "settings.html"
     return template_path.read_text(encoding="utf-8")
+
+
+@app.get("/manifest.webmanifest")
+async def serve_manifest() -> FileResponse:
+    """Serve Web App Manifest for Add-to-Home-Screen installability."""
+    return FileResponse(
+        STATIC_DIR / "manifest.webmanifest",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@app.get("/apple-touch-icon.png")
+async def serve_apple_touch_icon() -> FileResponse:
+    """Serve root Apple Touch Icon for iOS Safari home screen shortcuts."""
+    return FileResponse(STATIC_DIR / "icons" / "apple-touch-icon.png", media_type="image/png")
+
+
+@app.get("/favicon.ico")
+async def serve_favicon() -> FileResponse:
+    """Serve root favicon fallback."""
+    return FileResponse(STATIC_DIR / "icons" / "icon-192.png", media_type="image/png")
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -495,6 +495,14 @@ def test_settings_html_dashboard() -> None:
     assert 'id="key-edit-box"' in resp.text
     assert 'id="btn-toggle-key-visibility"' in resp.text
     assert 'id="btn-cancel-edit-key"' in resp.text
+    assert "viewport-fit=cover" in resp.text
+    assert "/manifest.webmanifest?v=" in resp.text
+    assert "apple-touch-icon.png?v=" in resp.text
+    assert "apple-mobile-web-app-capable" in resp.text
+    assert 'name="theme-color"' in resp.text
+    assert 'id="btn-install-app"' in resp.text
+    assert 'id="install-help-dialog"' in resp.text
+    assert 'closedby="any"' in resp.text
     assert len(resp.text.splitlines()) < 220
 
     resp_settings = client.get("/settings")
@@ -514,6 +522,46 @@ def test_settings_html_dashboard() -> None:
     resp_js = client.get("/static/dashboard.js")
     assert resp_js.status_code == 200
     assert "quick-download-form" in resp_js.text
+
+
+def test_pwa_manifest_and_icons() -> None:
+    manifest_resp = client.get("/manifest.webmanifest")
+    assert manifest_resp.status_code == 200
+    assert "application/manifest+json" in manifest_resp.headers.get("content-type", "")
+    assert manifest_resp.headers.get("cache-control") == "no-cache, no-store, must-revalidate"
+
+    manifest = manifest_resp.json()
+    assert manifest["name"] == "Debrid Hub"
+    assert manifest["short_name"] == "Debrid Hub"
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/"
+    assert manifest["scope"] == "/"
+
+    icons_by_key = {(icon["sizes"], icon["purpose"]): icon for icon in manifest["icons"]}
+    assert ("192x192", "any") in icons_by_key
+    assert ("512x512", "any") in icons_by_key
+    assert ("512x512", "maskable") in icons_by_key
+
+    for icon in manifest["icons"]:
+        icon_resp = client.get(icon["src"])
+        assert icon_resp.status_code == 200
+        assert "image/png" in icon_resp.headers.get("content-type", "")
+        assert icon_resp.content.startswith(b"\x89PNG")
+
+    apple_resp = client.get("/apple-touch-icon.png")
+    assert apple_resp.status_code == 200
+    assert "image/png" in apple_resp.headers.get("content-type", "")
+    assert apple_resp.content.startswith(b"\x89PNG")
+
+    favicon_resp = client.get("/favicon.ico")
+    assert favicon_resp.status_code == 200
+    assert "image/png" in favicon_resp.headers.get("content-type", "")
+    assert favicon_resp.content.startswith(b"\x89PNG")
+
+    svg_resp = client.get("/static/icons/icon.svg")
+    assert svg_resp.status_code == 200
+    assert "image/svg+xml" in svg_resp.headers.get("content-type", "")
+    assert "<svg" in svg_resp.text
 
 
 @pytest.mark.asyncio
