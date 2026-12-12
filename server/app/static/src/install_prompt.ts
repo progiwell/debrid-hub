@@ -6,11 +6,11 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 function isStandaloneMode(): boolean {
-  const nav = window.navigator as Navigator & { standalone?: boolean };
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    nav.standalone === true
-  );
+  const nav = window.navigator as (Navigator & { standalone?: boolean }) | undefined;
+  const standaloneMedia =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(display-mode: standalone)").matches;
+  return standaloneMedia || nav?.standalone === true;
 }
 
 function setInstallTriggerVisible(visible: boolean): void {
@@ -31,7 +31,7 @@ function isPointerOutsideDialog(event: PointerEvent, dialog: HTMLDialogElement):
 }
 
 function attachLightDismissFallback(dialog: HTMLDialogElement): void {
-  if ("closedBy" in HTMLDialogElement.prototype) return;
+  if (typeof HTMLDialogElement === "undefined" || "closedBy" in HTMLDialogElement.prototype) return;
   let pressedOutside = false;
   dialog.addEventListener("pointerdown", (event) => {
     pressedOutside = isPointerOutsideDialog(event, dialog);
@@ -64,27 +64,32 @@ export function setupHomeScreenInstall(): void {
     });
   }
 
-  window.addEventListener("beforeinstallprompt", (event: Event) => {
+  window.addEventListener?.("beforeinstallprompt", (event: Event) => {
     event.preventDefault();
     deferredPrompt = event as BeforeInstallPromptEvent;
     installBtn.textContent = "📲 Install App";
     setInstallTriggerVisible(true);
   });
 
-  window.addEventListener("appinstalled", () => {
+  window.addEventListener?.("appinstalled", () => {
     deferredPrompt = null;
     setInstallTriggerVisible(false);
   });
 
   installBtn.addEventListener("click", async () => {
     if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
+      const promptEvent = deferredPrompt;
       deferredPrompt = null;
-      if (choice.outcome === "accepted") {
-        setInstallTriggerVisible(false);
+      try {
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice.outcome === "accepted") {
+          setInstallTriggerVisible(false);
+        }
+        return;
+      } catch {
+        // Fall through to manual Home Screen instructions if the browser rejects prompt()
       }
-      return;
     }
     installDialog?.showModal();
   });
