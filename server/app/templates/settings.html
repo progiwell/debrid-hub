@@ -2,12 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Debrid Hub</title>
+  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="/manifest.webmanifest?v={{ commit }}">
+  <link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg?v={{ commit }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png?v={{ commit }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/apple-touch-icon.png?v={{ commit }}">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Debrid Hub">
   <link rel="stylesheet" href="/static/dashboard.css?v={{ commit }}">
 </head>
 <body>
-  <div class="w-full max-w-[880px] bg-[var(--surface)] border border-[var(--border)] rounded-xl p-6 shadow-xl">
+  <div class="w-full max-w-[880px] bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 sm:p-6 shadow-xl">
     <header class="flex justify-between items-center border-b border-[var(--border)] pb-4 mb-5 flex-wrap gap-3">
       <div class="flex items-center gap-2.5">
         <h1 class="m-0 text-xl font-bold text-[var(--heading)] flex items-center gap-2 tracking-tight">⚡ Debrid Hub</h1>
@@ -166,7 +176,9 @@
 
     <footer class="mt-8 pt-4 border-t border-[var(--border)] text-xs text-[var(--text-muted)] flex justify-between items-center flex-wrap gap-2">
       <span>Debrid Hub v{{ version }} (<code class="bg-[var(--bg)] px-1 py-0.5 rounded text-[11px] font-mono text-[var(--heading)]">{{ commit }}</code>)</span>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 flex-wrap">
+        <button type="button" id="btn-install-app" class="footer-install-btn">📲 Home Screen</button>
+        <span id="install-app-sep" aria-hidden="true">·</span>
         <a href="https://github.com/progiwell/debrid-hub" target="_blank" rel="noopener noreferrer" class="text-[var(--text-muted)] hover:text-[var(--info)] transition-colors flex items-center gap-1">
           GitHub
         </a>
@@ -181,6 +193,18 @@
       </div>
     </footer>
   </div>
+
+  <dialog id="install-help-dialog" class="install-dialog" closedby="any" aria-labelledby="install-help-title">
+    <h1 id="install-help-title" class="m-0 mb-2 text-base font-bold text-[var(--heading)]">📲 Add Debrid Hub to Home Screen</h1>
+    <p class="m-0 mb-3 text-xs text-[var(--text-muted)]">Launch Debrid Hub like a full-screen app — works over LAN and Tailscale.</p>
+    <ul class="m-0 mb-4 pl-4 text-xs space-y-1.5 text-[var(--text)]">
+      <li><strong class="text-[var(--heading)]">iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.</li>
+      <li><strong class="text-[var(--heading)]">Android (Chrome):</strong> Tap <strong>⋮</strong> menu → <strong>Add to Home screen</strong> (or <strong>Install app</strong>).</li>
+    </ul>
+    <form method="dialog" class="flex justify-end">
+      <button type="submit" class="btn-primary btn-sm" autofocus>Got it</button>
+    </form>
+  </dialog>
 
   <script src="/static/dashboard.js?v={{ commit }}"></script>
 </body>

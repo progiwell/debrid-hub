@@ -10,6 +10,7 @@ import type {
   TestDebridRequest,
   TestDebridResponse,
 } from "../../../../extension/src/types";
+import { setupHomeScreenInstall } from "./install_prompt";
 
 type DashboardTab = "jobs" | "add" | "settings";
 
@@ -854,3 +855,4 @@ if (window.location.hash === "#add") {
   activateTab("jobs");
 }
 setupLiveUpdates();
+setupHomeScreenInstall();
