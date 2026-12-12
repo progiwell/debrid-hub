@@ -208,6 +208,19 @@ class MockRealDebridServer:
                         },
                     )
                     return
+                if path == "/rest/1.0/torrents":
+                    with server._lock:
+                        items = [
+                            {
+                                "id": tid,
+                                "hash": torrent.get("hash", ""),
+                                "filename": torrent["files"][0],
+                                "status": "downloaded" if torrent["polls"] >= server.poll_steps else "downloading",
+                            }
+                            for tid, torrent in server._torrents.items()
+                        ]
+                    self._send_json(200, items)
+                    return
                 if path.startswith("/rest/1.0/torrents/info/"):
                     tid = path.removeprefix("/rest/1.0/torrents/info/")
                     with server._lock:
@@ -260,10 +273,17 @@ class MockRealDebridServer:
                     if not magnet or not files:
                         self._send_json(400, {"error": "magnet_not_mapped"})
                         return
+                    hash_match = re.search(r"xt=urn:btih:([a-fA-F0-9]{40})", magnet, re.IGNORECASE)
+                    torrent_hash = hash_match.group(1).lower() if hash_match else ""
                     with server._lock:
                         server._torrent_seq += 1
                         tid = f"t_{server._torrent_seq}"
-                        server._torrents[tid] = {"files": files, "selected": False, "polls": 0}
+                        server._torrents[tid] = {
+                            "files": files,
+                            "hash": torrent_hash,
+                            "selected": False,
+                            "polls": 0,
+                        }
                     self._send_json(201, {"id": tid, "uri": f"{server.rd_base_url}/torrents/info/{tid}"})
                     return
                 if path.startswith("/rest/1.0/torrents/selectFiles/"):
