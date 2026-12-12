@@ -348,3 +348,40 @@ For automated environments (such as Kubernetes, Terraform, Ansible, or headless 
    docker compose up -d
    ```
    The service will boot ready to process downloads immediately. When changes are later made via the Web UI, they will be saved to `/config/settings.json`, overriding the initial environment defaults.
+
+---
+
+## 8. Pre-Deployment & Live Integration Verification
+
+### Tier 1A: Deterministic Container E2E (Offline / CI)
+Runs against a newly built Alpine Docker image paired with the local mock Real-Debrid server (`server/tests/integration/mock_rd.py`):
+```bash
+docker build -f server/Dockerfile -t debrid-hub:e2e .
+PYTHONPATH=server RUN_CONTAINER_E2E=1 DEBRID_HUB_TEST_IMAGE=debrid-hub:e2e pytest server/tests/integration/test_container_e2e.py -v
+```
+
+### Tier 2A: Pre-Deployment Host Smoke Checks (`deploy.sh`)
+Verify `/health`, `/api/settings`, `/api/settings/test-debrid`, runtime binaries (`aria2c`, `unrar`, `7z`), and writable `/downloads` + `/config` mounts:
+```bash
+./deploy.sh --test       # Deploy/upgrade and run Tier 2A smoke checks
+./deploy.sh --test-only  # Run Tier 2A smoke checks against the already-running stack
+```
+
+### Tier 2B: IP-Safe Live Real-Debrid Smoke Suite (Home / NAS Only)
+> **IP-Safety Policy:** Real-Debrid blocks simultaneous multi-IP usage and datacenter runners. Tier 2B tests **never** run in GitHub Actions and refuse to execute when `CI` or `GITHUB_ACTIONS` is set. Run them only from your home/NAS egress IP:
+
+```bash
+# Run Tier 2A + Tier 2B live checks against the local stack (cleans up test RD torrents in finally):
+RUN_LIVE_TESTS=1 \
+RD_API_KEY="your_real_debrid_token" \
+TEST_TORRENT_PATH="/path/to/tiny-legal.torrent" \
+PYTHONPATH=server venv/bin/pytest server/tests/integration/test_live_rd.py -v
+
+# Optional extra environment variables:
+#   DEBRID_HUB_URL="http://127.0.0.1:38415"   API_AUTH_KEY="your_auth_key"
+#   NAS_DOWNLOAD_PATH="/data/downloads"       NAS_CONFIG_PATH="./config"
+#   TEST_MAGNET_URI="magnet:?xt=urn:btih:..." TEST_HOSTER_URL="https://..."
+#   TEST_ARCHIVE_URL="https://..."
+# Or invoke together with deployment:
+#   RD_API_KEY="..." TEST_TORRENT_PATH="..." ./deploy.sh --test-only --live
+```

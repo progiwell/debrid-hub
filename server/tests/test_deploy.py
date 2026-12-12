@@ -426,3 +426,132 @@ def test_docker_entrypoint_su_exec_graceful_sigterm_exit_zero(tmp_path: Path):
     assert exit_code == 0, f"Expected exit code 0 on SIGTERM via su-exec, got {exit_code}"
 
 
+def _start_mock_deploy_api(debrid_ok: bool, expected_api_key: str | None = None):
+    import http.server
+    import json
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def _send_json(self, code: int, payload: dict) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                self._send_json(200, {"status": "ok", "version": "0.2.0", "commit": "abc1234"})
+                return
+            if expected_api_key and self.headers.get("X-API-Key") != expected_api_key:
+                self._send_json(401, {"detail": "Unauthorized"})
+                return
+            if self.path == "/api/settings":
+                self._send_json(200, {"download_dir": "/downloads"})
+                return
+            self._send_json(404, {"detail": "Not found"})
+
+        def do_POST(self) -> None:
+            if expected_api_key and self.headers.get("X-API-Key") != expected_api_key:
+                self._send_json(401, {"detail": "Unauthorized"})
+                return
+            if self.path == "/api/settings/test-debrid":
+                self._send_json(200, {"ok": debrid_ok, "username": "mock" if debrid_ok else None})
+                return
+            self._send_json(404, {"detail": "Not found"})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def test_deploy_script_help_and_unknown_flag() -> None:
+    """Verify deploy.sh --help documents smoke-test flags and unknown flags fail."""
+    deploy_sh = str(SERVER_DIR / "deploy.sh")
+    help_res = subprocess.run([deploy_sh, "--help"], capture_output=True, text=True, check=False)
+    assert help_res.returncode == 0
+    assert "--test" in help_res.stdout
+    assert "--test-only" in help_res.stdout
+
+    bad_res = subprocess.run([deploy_sh, "--bogus-flag"], capture_output=True, text=True, check=False)
+    assert bad_res.returncode != 0
+    assert "Unknown option" in bad_res.stderr
+
+
+def test_deploy_script_test_only_runs_smoke_checks_without_redeploy(tmp_path: Path) -> None:
+    """Verify deploy.sh --test-only skips stop/pull/up and verifies API + container binaries."""
+    mockbin = tmp_path / "mockbin"
+    mockbin.mkdir()
+    docker_log = tmp_path / "docker.log"
+    _write_executable(
+        mockbin / "docker",
+        f'#!/bin/sh\necho "$*" >> "{docker_log}"\nexit 0\n',
+    )
+
+    server, thread = _start_mock_deploy_api(debrid_ok=True, expected_api_key="secret-smoke-key")
+    try:
+        env = {
+            "PATH": f"{mockbin}:/usr/bin:/bin",
+            "PORT": str(server.server_address[1]),
+            "API_AUTH_KEY": "secret-smoke-key",
+            "DEPLOY_TEST_TIMEOUT": "3",
+        }
+        res = subprocess.run(
+            [str(SERVER_DIR / "deploy.sh"), "--test-only"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+        logged = docker_log.read_text(encoding="utf-8")
+        assert "compose stop" not in logged
+        assert "compose pull" not in logged
+        assert "compose up" not in logged
+        assert "compose exec -T debrid-hub" in logged
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_deploy_script_test_flag_runs_deploy_then_smoke_checks_and_fails_on_bad_debrid(tmp_path: Path) -> None:
+    """Verify deploy.sh --test executes deploy steps and fails if test-debrid returns ok=false."""
+    mockbin = tmp_path / "mockbin"
+    mockbin.mkdir()
+    docker_log = tmp_path / "docker.log"
+    _write_executable(
+        mockbin / "docker",
+        f'#!/bin/sh\necho "$*" >> "{docker_log}"\nexit 0\n',
+    )
+
+    server, thread = _start_mock_deploy_api(debrid_ok=False)
+    try:
+        env = {
+            "PATH": f"{mockbin}:/usr/bin:/bin",
+            "PORT": str(server.server_address[1]),
+            "DEPLOY_TEST_TIMEOUT": "3",
+        }
+        res = subprocess.run(
+            [str(SERVER_DIR / "deploy.sh"), "--test"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode != 0
+        assert "Debrid account validation failed" in res.stderr
+        logged = docker_log.read_text(encoding="utf-8")
+        assert "compose stop debrid-hub" in logged
+        assert "compose pull debrid-hub" in logged
+        assert "compose up -d debrid-hub" in logged
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
