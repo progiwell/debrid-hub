@@ -302,6 +302,13 @@ def test_tests_workflow_includes_container_e2e_job():
     assert "test_container_e2e.py" in workflow
 
 
+def test_tests_workflow_includes_chromium_extension_e2e_job():
+    """Verify tests.yml includes the extension-e2e-chromium job."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert "extension-e2e-chromium:" in workflow
+    assert "test_chromium_e2e.mjs" in workflow
+
+
 def test_release_workflow_and_changelog_exist():
     """Verify release.yml packages versioned Chrome/Firefox extensions and CHANGELOG.md exists."""
     release_yml = REPO_ROOT / ".github" / "workflows" / "release.yml"
