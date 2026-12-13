@@ -179,6 +179,39 @@ class CnlTestServer:
         self.stop()
 
 
+def _install_local_aria2_shim(bin_dir: Path, python_exe: str) -> Path:
+    """Create a Python fallback aria2c binary for `--local` runs when host aria2c is missing."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    shim = bin_dir / "aria2c"
+    shim.write_text(
+        f"#!{python_exe}\n"
+        "import sys, pathlib, urllib.parse, urllib.request\n"
+        "args = sys.argv[1:]\n"
+        "out_dir, out_name, url = '.', '', ''\n"
+        "i = 0\n"
+        "while i < len(args):\n"
+        "    a = args[i]\n"
+        "    if a in ('--dir', '-d') and i + 1 < len(args):\n"
+        "        out_dir = args[i + 1]; i += 2; continue\n"
+        "    if a in ('--out', '-o') and i + 1 < len(args):\n"
+        "        out_name = args[i + 1]; i += 2; continue\n"
+        "    if a == '--' and i + 1 < len(args):\n"
+        "        url = args[i + 1]; break\n"
+        "    if a.startswith('http://') or a.startswith('https://'):\n"
+        "        url = a\n"
+        "    i += 1\n"
+        "name = out_name or pathlib.Path(urllib.parse.urlparse(url).path).name or 'download.bin'\n"
+        "dest = pathlib.Path(out_dir) / name\n"
+        "dest.parent.mkdir(parents=True, exist_ok=True)\n"
+        "with urllib.request.urlopen(url, timeout=15) as r:\n"
+        "    dest.write_bytes(r.read())\n"
+        "print('[#1 100%]', flush=True)\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return bin_dir
+
+
 def _wait_for_health(url: str, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -256,7 +289,8 @@ def main() -> int:
         ):
             try:
                 if use_docker:
-                    uid, gid = os.getuid() or 1000, os.getgid() or 1000
+                    uid = getattr(os, "getuid", lambda: 1000)() or 1000
+                    gid = getattr(os, "getgid", lambda: 1000)() or 1000
                     subprocess.run(
                         [
                             "docker", "run", "-d", "--name", container_name,
@@ -274,6 +308,9 @@ def main() -> int:
                     )
                 else:
                     env = os.environ.copy()
+                    if shutil.which("aria2c") is None:
+                        shim_dir = _install_local_aria2_shim(root / "bin", sys.executable)
+                        env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
                     env.update({
                         "PYTHONPATH": str(SERVER_DIR),
                         "RD_BASE_URL": mock_rd.rd_base_url,
@@ -321,7 +358,11 @@ def main() -> int:
                     subprocess.run(["docker", "rm", "-f", container_name], capture_output=True, check=False)
                 elif uvicorn_proc is not None and uvicorn_proc.poll() is None:
                     uvicorn_proc.terminate()
-                    uvicorn_proc.wait(timeout=5)
+                    try:
+                        uvicorn_proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        uvicorn_proc.kill()
+                        uvicorn_proc.wait(timeout=5)
     return 0
 
 

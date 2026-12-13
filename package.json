@@ -11,6 +11,7 @@
     "build": "npm run build:ext && npm run build:server",
     "test:ext": "node extension/tests/test_url_parser.js && node extension/tests/test_popup_filter.js && node extension/tests/test_settings_ux.js && node extension/tests/test_content.js && node extension/tests/test_security_xss.js && python3 -m unittest extension/tests/test_build.py -v",
     "test:e2e:chromium": "node extension/tests/e2e/test_chromium_e2e.mjs",
+    "test:e2e:firefox": "node extension/tests/e2e/test_firefox_e2e.mjs",
     "watch": "node scripts/build_frontend.mjs --watch"
   },
   "devDependencies": {

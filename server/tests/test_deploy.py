@@ -309,6 +309,62 @@ def test_tests_workflow_includes_chromium_extension_e2e_job():
     assert "test_chromium_e2e.mjs" in workflow
 
 
+def test_tests_workflow_includes_firefox_extension_e2e_job():
+    """Verify tests.yml includes the extension-e2e-firefox job."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert "extension-e2e-firefox:" in workflow
+    assert "test_firefox_e2e.mjs" in workflow
+
+
+def test_promote_release_script_syntax_help_and_dry_run():
+    """Verify promote_release.sh passes bash -n, --help, --dry-run, and refuses live CI."""
+    script = REPO_ROOT / "scripts" / "promote_release.sh"
+    assert script.is_file(), "scripts/promote_release.sh must exist"
+    assert os.access(script, os.X_OK), "scripts/promote_release.sh must be executable"
+
+    syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+    assert syntax.returncode == 0, syntax.stderr
+
+    help_res = subprocess.run([str(script), "--help"], capture_output=True, text=True, check=False)
+    assert help_res.returncode == 0
+    assert "--dry-run" in help_res.stdout
+    assert "--skip-live" in help_res.stdout
+    assert "--skip-docker" in help_res.stdout
+    assert "--post-deploy-url" in help_res.stdout
+
+    dry_res = subprocess.run(
+        [
+            str(script),
+            "--dry-run",
+            "--skip-live",
+            "--source",
+            "dev",
+            "--target",
+            "main",
+            "--post-deploy-url",
+            "http://127.0.0.1:38415",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dry_res.returncode == 0, f"STDOUT:\n{dry_res.stdout}\nSTDERR:\n{dry_res.stderr}"
+    assert "[DRY-RUN]" in dry_res.stdout
+    assert "test:e2e:firefox" in dry_res.stdout
+    assert "test_container_e2e.py" in dry_res.stdout
+    assert "git merge --ff-only dev" in dry_res.stdout
+
+    ci_block = subprocess.run(
+        [str(script), "--dry-run"],
+        env={**os.environ, "CI": "true"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ci_block.returncode != 0
+    assert "Refusing to run live Real-Debrid checks in CI" in ci_block.stderr
+
+
 def test_release_workflow_and_changelog_exist():
     """Verify release.yml packages versioned Chrome/Firefox extensions and CHANGELOG.md exists."""
     release_yml = REPO_ROOT / ".github" / "workflows" / "release.yml"
