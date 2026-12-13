@@ -15,6 +15,7 @@ from app.main import (
     ARCHIVE_LOCKS,
     EXTRACTED_ARCHIVE_SIGNATURES,
     JOBS,
+    _compute_download_progress,
     app,
     get_download_semaphore,
     get_effective_rd_key,
@@ -1580,8 +1581,11 @@ async def test_process_download_job_byte_weighted_caps_before_last_file() -> Non
     assert job.progress_percent == 100.0
 
 
+@pytest.mark.parametrize("missing_size", [None, 0])
 @pytest.mark.asyncio
-async def test_process_download_job_falls_back_to_file_count_when_size_missing() -> None:
+async def test_process_download_job_falls_back_to_file_count_when_size_missing(
+    missing_size: int | None,
+) -> None:
     """Verify equal file-count progress fallback when any resolved file lacks a valid filesize."""
     job = DownloadJob(
         job_id="job-count-fallback",
@@ -1608,7 +1612,7 @@ async def test_process_download_job_falls_back_to_file_count_when_size_missing()
     ):
         mock_resolve.return_value = [
             ResolvedFile(url="https://cdn.rd.com/file1.bin", filename="file1.bin", filesize=100_000_000),
-            ResolvedFile(url="https://cdn.rd.com/file2.bin", filename="file2.bin", filesize=None),
+            ResolvedFile(url="https://cdn.rd.com/file2.bin", filename="file2.bin", filesize=missing_size),
         ]
         await process_download_job("job-count-fallback", "test_rd_key", settings)
 
@@ -1618,6 +1622,71 @@ async def test_process_download_job_falls_back_to_file_count_when_size_missing()
     ]
     assert job.status == JobStatus.COMPLETED
     assert job.progress_percent == 100.0
+
+
+def test_compute_download_progress_edge_cases() -> None:
+    """Verify _compute_download_progress clamping, total_files <= 0, and filesize=0 fallback."""
+    assert (
+        _compute_download_progress(
+            completed_bytes=0,
+            current_file_bytes=0,
+            current_file_pct=0.0,
+            total_bytes=0,
+            completed_files=0,
+            total_files=0,
+        )
+        == 100.0
+    )
+    assert (
+        _compute_download_progress(
+            completed_bytes=0,
+            current_file_bytes=0,
+            current_file_pct=25.0,
+            total_bytes=0,
+            completed_files=0,
+            total_files=-1,
+        )
+        == 100.0
+    )
+    # Negative current_file_pct clamps to 0.0
+    assert (
+        _compute_download_progress(
+            completed_bytes=100,
+            current_file_bytes=900,
+            current_file_pct=-15.0,
+            total_bytes=1000,
+            completed_files=1,
+            total_files=2,
+            cap_before_done=True,
+        )
+        == 10.0
+    )
+    # >100% current_file_pct clamps to 100.0 and caps at 99.9 before job completion
+    assert (
+        _compute_download_progress(
+            completed_bytes=100,
+            current_file_bytes=900,
+            current_file_pct=150.0,
+            total_bytes=1000,
+            completed_files=1,
+            total_files=2,
+            cap_before_done=True,
+        )
+        == 99.9
+    )
+    # total_bytes=0 fallback uses file-count weighting
+    assert (
+        _compute_download_progress(
+            completed_bytes=0,
+            current_file_bytes=0,
+            current_file_pct=50.0,
+            total_bytes=0,
+            completed_files=1,
+            total_files=2,
+            cap_before_done=True,
+        )
+        == 75.0
+    )
 
 
 
