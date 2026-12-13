@@ -1500,6 +1500,127 @@ def test_retry_job_resets_cloud_fields_and_preserves_requeue() -> None:
         assert data["error"] is None
 
 
+@pytest.mark.asyncio
+async def test_process_download_job_byte_weighted_progress_unequal_sizes() -> None:
+    """Verify multi-file download progress is weighted by file size rather than file count."""
+    job = DownloadJob(
+        job_id="job-byte-weighted",
+        source_url="magnet:?xt=urn:btih:weighted123",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-byte-weighted"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+
+    observed_progress: list[tuple[str, float]] = []
+
+    async def fake_download(url: str, output_dir: str, filename: str | None = None, on_progress=None) -> str:
+        if filename == "small.bin":
+            assert on_progress is not None
+            on_progress(50.0, "10 MB/s")
+            observed_progress.append(("file1_50pct", job.progress_percent))
+        else:
+            observed_progress.append(("before_file2", job.progress_percent))
+            assert on_progress is not None
+            on_progress(50.0, "10 MB/s")
+            observed_progress.append(("file2_50pct", job.progress_percent))
+        return f"{output_dir}/{filename}"
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock) as mock_resolve,
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        mock_resolve.return_value = [
+            ResolvedFile(url="https://cdn.rd.com/small.bin", filename="small.bin", filesize=100_000_000),
+            ResolvedFile(url="https://cdn.rd.com/large.bin", filename="large.bin", filesize=900_000_000),
+        ]
+        await process_download_job("job-byte-weighted", "test_rd_key", settings)
+
+    assert observed_progress == [
+        ("file1_50pct", 5.0),
+        ("before_file2", 10.0),
+        ("file2_50pct", 55.0),
+    ]
+    assert job.status == JobStatus.COMPLETED
+    assert job.progress_percent == 100.0
+
+
+@pytest.mark.asyncio
+async def test_process_download_job_byte_weighted_caps_before_last_file() -> None:
+    """Verify progress stays capped at 99.9% after a large first file while a tiny second file remains."""
+    job = DownloadJob(
+        job_id="job-byte-cap",
+        source_url="magnet:?xt=urn:btih:cap123",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-byte-cap"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+
+    progress_before_tiny: float | None = None
+
+    async def fake_download(url: str, output_dir: str, filename: str | None = None, on_progress=None) -> str:
+        nonlocal progress_before_tiny
+        if filename == "tiny.nfo":
+            progress_before_tiny = job.progress_percent
+        return f"{output_dir}/{filename}"
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock) as mock_resolve,
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        mock_resolve.return_value = [
+            ResolvedFile(url="https://cdn.rd.com/huge.iso", filename="huge.iso", filesize=10_000_000_000),
+            ResolvedFile(url="https://cdn.rd.com/tiny.nfo", filename="tiny.nfo", filesize=100),
+        ]
+        await process_download_job("job-byte-cap", "test_rd_key", settings)
+
+    assert progress_before_tiny == 99.9
+    assert job.status == JobStatus.COMPLETED
+    assert job.progress_percent == 100.0
+
+
+@pytest.mark.asyncio
+async def test_process_download_job_falls_back_to_file_count_when_size_missing() -> None:
+    """Verify equal file-count progress fallback when any resolved file lacks a valid filesize."""
+    job = DownloadJob(
+        job_id="job-count-fallback",
+        source_url="magnet:?xt=urn:btih:fallback123",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-count-fallback"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+
+    observed_progress: list[tuple[str, float]] = []
+
+    async def fake_download(url: str, output_dir: str, filename: str | None = None, on_progress=None) -> str:
+        if filename == "file2.bin":
+            observed_progress.append(("before_file2", job.progress_percent))
+            assert on_progress is not None
+            on_progress(50.0, "5 MB/s")
+            observed_progress.append(("file2_50pct", job.progress_percent))
+        return f"{output_dir}/{filename}"
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock) as mock_resolve,
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        mock_resolve.return_value = [
+            ResolvedFile(url="https://cdn.rd.com/file1.bin", filename="file1.bin", filesize=100_000_000),
+            ResolvedFile(url="https://cdn.rd.com/file2.bin", filename="file2.bin", filesize=None),
+        ]
+        await process_download_job("job-count-fallback", "test_rd_key", settings)
+
+    assert observed_progress == [
+        ("before_file2", 50.0),
+        ("file2_50pct", 75.0),
+    ]
+    assert job.status == JobStatus.COMPLETED
+    assert job.progress_percent == 100.0
+
+
+
 
 
 
