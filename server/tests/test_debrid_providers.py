@@ -1,0 +1,324 @@
+"""Offline unit tests for AllDebridProvider and shared multi-debrid base helpers."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from app.config import Settings
+from app.debrid import (
+    AllDebridProvider,
+    get_debrid_provider,
+    get_provider_manager_url,
+)
+from app.debrid.base import format_unix_timestamp
+from app.main import get_effective_base_url
+from app.schemas import CloudProgress, LinkType, ResolvedFile
+
+
+def test_factory_and_manager_urls() -> None:
+    for alias in ("alldebrid", "all-debrid", "AD"):
+        p = get_debrid_provider(alias, api_key="ad_key")
+        assert isinstance(p, AllDebridProvider)
+        assert p.base_url == "https://api.alldebrid.com/v4"
+
+    custom = get_debrid_provider("alldebrid", api_key="ad_key", base_url="https://custom.ad.test/v4")
+    assert isinstance(custom, AllDebridProvider)
+    assert custom.base_url == "https://custom.ad.test/v4"
+
+    assert get_provider_manager_url("alldebrid", LinkType.HOSTER) == "https://alldebrid.com/links/"
+    assert get_provider_manager_url("ad", LinkType.MAGNET) == "https://alldebrid.com/magnets/"
+    assert get_provider_manager_url("torbox", LinkType.TORRENT) == "https://torbox.app/dashboard"
+    assert get_provider_manager_url("debridlink", LinkType.HOSTER) == "https://debrid-link.com/webapp/downloader"
+    assert get_provider_manager_url("debrid-link", LinkType.MAGNET) == "https://debrid-link.com/webapp/seedbox"
+    assert get_provider_manager_url("premiumize", LinkType.HOSTER) == "https://www.premiumize.me/files"
+    assert get_provider_manager_url("pm", LinkType.MAGNET) == "https://www.premiumize.me/transfers"
+
+
+def test_format_unix_timestamp_and_effective_base_url() -> None:
+    assert format_unix_timestamp(None) is None
+    assert format_unix_timestamp(0) is None
+    assert format_unix_timestamp(-5) is None
+    assert format_unix_timestamp(1774224000) == "2026-03-23T00:00:00Z"
+
+    settings = Settings(rd_base_url="https://api.real-debrid.com/rest/1.0")
+    assert get_effective_base_url("realdebrid", settings) == "https://api.real-debrid.com/rest/1.0"
+    assert get_effective_base_url("RD", settings) == "https://api.real-debrid.com/rest/1.0"
+    assert get_effective_base_url("alldebrid", settings) is None
+    assert get_effective_base_url("torbox", settings) is None
+
+
+# ---------------------------------------------------------------------------
+# AllDebridProvider
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_alldebrid_test_account_success_and_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer ad_token"
+        if request.url.path == "/v4/user":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {
+                        "user": {
+                            "username": "ad_tester",
+                            "email": "ad@example.com",
+                            "isPremium": True,
+                            "premiumUntil": 1774224000,
+                        }
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = AllDebridProvider(api_key="ad_token", client=mock_client)
+        info = await provider.test_account()
+        assert info == {
+            "valid": True,
+            "provider": "alldebrid",
+            "username": "ad_tester",
+            "email": "ad@example.com",
+            "type": "premium",
+            "expiration": "2026-03-23T00:00:00Z",
+        }
+
+    # Free user + API error envelope + HTTP error + missing key
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["authorization"] == "Bearer free_key":
+            return httpx.Response(
+                200,
+                json={"status": "success", "data": {"user": {"username": "free_u", "isPremium": False}}},
+            )
+        if request.headers["authorization"] == "Bearer bad_envelope":
+            return httpx.Response(
+                200,
+                json={"status": "error", "error": {"code": "AUTH_BAD_APIKEY", "message": "Bad apikey"}},
+            )
+        return httpx.Response(401, json={"error": "unauthorized"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as mock_client:
+        free_res = await AllDebridProvider(api_key="free_key", client=mock_client).test_account()
+        assert free_res["type"] == "free"
+        assert free_res["expiration"] is None
+
+        with pytest.raises(RuntimeError, match=r"AUTH_BAD_APIKEY.*Bad apikey"):
+            await AllDebridProvider(api_key="bad_envelope", client=mock_client).test_account()
+
+        with pytest.raises(RuntimeError, match="AllDebrid API error 401"):
+            await AllDebridProvider(api_key="http_err", client=mock_client).test_account()
+
+    with pytest.raises(ValueError, match="AllDebrid API key is required"):
+        await AllDebridProvider(api_key="").test_account()
+
+
+@pytest.mark.asyncio
+async def test_alldebrid_hoster_resolve() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/v4/link/unlock"
+        form = parse_qs(request.read().decode())
+        assert form["link"] == ["https://1fichier.com/?abc"]
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {
+                    "link": "https://sld1.alldebrid.com/dl/archive.rar",
+                    "filename": "archive.rar",
+                    "filesize": 2048,
+                },
+            },
+        )
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = AllDebridProvider(api_key="ad_token", client=mock_client)
+        files = await provider.resolve_to_direct_files(
+            "https://1fichier.com/?abc", on_progress=updates.append
+        )
+
+    assert files == [
+        ResolvedFile(url="https://sld1.alldebrid.com/dl/archive.rar", filename="archive.rar", filesize=2048)
+    ]
+    assert len(updates) == 1
+    assert updates[0].status == "downloaded"
+    assert updates[0].progress == 100.0
+    assert updates[0].debrid_url == "https://alldebrid.com/links/"
+
+
+@pytest.mark.asyncio
+async def test_alldebrid_magnet_polling_list_and_dict_shapes() -> None:
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        if request.url.path == "/v4/magnet/upload":
+            return httpx.Response(
+                200,
+                json={"status": "success", "data": {"magnets": [{"id": 9001, "name": "Ubuntu.ISO"}]}},
+            )
+        if request.url.path == "/v4/magnet/status":
+            poll_count += 1
+            if poll_count == 1:
+                # Dict response shape (v4 single id)
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "success",
+                        "data": {
+                            "magnets": {
+                                "id": 9001,
+                                "filename": "Ubuntu.ISO",
+                                "status": "Downloading",
+                                "statusCode": 1,
+                                "downloaded": 500,
+                                "size": 1000,
+                                "downloadSpeed": 204800,
+                                "seeders": 9,
+                            }
+                        },
+                    },
+                )
+            # List response shape (v4.1)
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {
+                        "magnets": [
+                            {
+                                "id": 9001,
+                                "filename": "Ubuntu.ISO",
+                                "status": "Ready",
+                                "statusCode": 4,
+                                "links": [
+                                    {"link": "https://alldebrid.com/f/1", "filename": "part1.iso", "size": 600},
+                                    "https://alldebrid.com/f/2",
+                                ],
+                            }
+                        ]
+                    },
+                },
+            )
+        if request.url.path == "/v4/link/unlock":
+            link_val = parse_qs(request.read().decode())["link"][0]
+            if link_val.endswith("/1"):
+                return httpx.Response(
+                    200,
+                    json={"status": "success", "data": {"link": "https://cdn.ad/part1.iso"}},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {"link": "https://cdn.ad/part2.iso", "file": "part2.iso", "size": 400},
+                },
+            )
+        return httpx.Response(404)
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = AllDebridProvider(api_key="ad_token", client=mock_client)
+        files = await provider.resolve_to_direct_files(
+            "magnet:?xt=urn:btih:abcdef", poll_interval=0.001, on_progress=updates.append
+        )
+
+    assert poll_count == 2
+    assert files == [
+        ResolvedFile(url="https://cdn.ad/part1.iso", filename="part1.iso", filesize=600),
+        ResolvedFile(url="https://cdn.ad/part2.iso", filename="part2.iso", filesize=400),
+    ]
+    assert updates[0].status == "downloading"
+    assert updates[0].progress == 50.0
+    assert updates[0].speed_display == "200 KB/s"
+    assert updates[0].seeders == 9
+    assert updates[0].debrid_url == "https://alldebrid.com/magnets/"
+    assert updates[1].status == "downloaded"
+    assert updates[1].progress == 100.0
+
+
+@pytest.mark.asyncio
+async def test_alldebrid_magnet_errors_and_timeouts() -> None:
+    def upload_err_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"magnets": [{"error": {"code": "MAGNET_INVALID", "message": "Bad magnet"}}]},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upload_err_handler)) as mock_client:
+        with pytest.raises(RuntimeError, match="Bad magnet"):
+            await AllDebridProvider(api_key="ad_token", client=mock_client).resolve_to_direct_files(
+                "magnet:?xt=urn:btih:bad"
+            )
+
+    def failed_status_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v4/magnet/upload":
+            return httpx.Response(200, json={"status": "success", "data": {"magnets": [{"id": 77}]}})
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"magnets": [{"id": 77, "status": "Dead", "statusCode": 7}]},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(failed_status_handler)) as mock_client:
+        with pytest.raises(RuntimeError, match="failed with status: Dead"):
+            await AllDebridProvider(api_key="ad_token", client=mock_client).resolve_to_direct_files(
+                "magnet:?xt=urn:btih:dead", poll_interval=0.001
+            )
+
+    clock = {"t": 0.0}
+    polls = 0
+
+    def stall_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal polls
+        if request.url.path == "/v4/magnet/upload":
+            return httpx.Response(200, json={"status": "success", "data": {"magnets": [{"id": 88}]}})
+        polls += 1
+        if polls >= 2:
+            clock["t"] = 200.0
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {
+                    "magnets": [
+                        {
+                            "id": 88,
+                            "status": "Downloading",
+                            "statusCode": 1,
+                            "downloaded": 100,
+                            "size": 1000,
+                            "downloadSpeed": 0,
+                        }
+                    ]
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(stall_handler)) as mock_client:
+        provider = AllDebridProvider(api_key="ad_token", client=mock_client)
+        with pytest.raises(TimeoutError, match="did not finish downloading within timeout"):
+            await provider.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:stall", poll_interval=0.001, max_attempts=2
+            )
+
+        polls = 0
+        clock["t"] = 0.0
+        with (
+            patch("app.debrid.base.monotonic", side_effect=lambda: clock["t"]),
+            pytest.raises(TimeoutError, match="stalled for 180s"),
+        ):
+            await provider.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:stall", poll_interval=0.001, stall_timeout=180.0
+            )

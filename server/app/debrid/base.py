@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import abc
+import asyncio
+import inspect
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from time import monotonic
 from typing import Any, Self
 
 import httpx
@@ -12,6 +17,28 @@ import httpx
 from app.schemas import CloudProgress, LinkType, ResolvedFile
 
 CloudProgressCallback = Callable[[CloudProgress], Awaitable[None] | None]
+
+
+async def emit_progress(
+    on_progress: CloudProgressCallback | None,
+    update: CloudProgress,
+) -> None:
+    """Invoke a sync or async CloudProgress callback safely."""
+    if on_progress is None:
+        return
+    result = on_progress(update)
+    if inspect.isawaitable(result):
+        await result
+
+
+def format_unix_timestamp(ts: float | None) -> str | None:
+    """Convert a positive Unix epoch timestamp to an ISO-8601 UTC string."""
+    if ts is None:
+        return None
+    val = float(ts)
+    if val <= 0:
+        return None
+    return datetime.fromtimestamp(val, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
 def format_cloud_speed(speed_bps: float | None) -> str | None:
@@ -37,11 +64,88 @@ def get_provider_manager_url(provider_name: str, link_type: LinkType | str) -> s
 
     if normalized in ("realdebrid", "real-debrid", "rd"):
         return "https://real-debrid.com/downloads" if is_hoster else "https://real-debrid.com/torrents"
-    if normalized == "torbox":
-        return "https://torbox.app/dashboard"
-    if normalized == "alldebrid":
+    if normalized in ("alldebrid", "all-debrid", "ad"):
         return "https://alldebrid.com/links/" if is_hoster else "https://alldebrid.com/magnets/"
+    if normalized in ("torbox", "tb"):
+        return "https://torbox.app/dashboard"
+    if normalized in ("debridlink", "debrid-link", "dl"):
+        return (
+            "https://debrid-link.com/webapp/downloader"
+            if is_hoster
+            else "https://debrid-link.com/webapp/seedbox"
+        )
+    if normalized in ("premiumize", "premiumize.me", "pm"):
+        return "https://www.premiumize.me/files" if is_hoster else "https://www.premiumize.me/transfers"
     return "https://real-debrid.com/torrents"
+
+
+@dataclass
+class PollSnapshot:
+    """Normalized state returned by a single provider status poll."""
+
+    done: bool
+    progress: CloudProgress
+    failed: bool = False
+    error_message: str | None = None
+    is_active: bool = False
+    payload: Any = None
+
+
+async def poll_until_ready(
+    fetch_snapshot: Callable[[], Awaitable[PollSnapshot]],
+    *,
+    item_label: str,
+    poll_interval: float = 2.0,
+    max_attempts: int | None = None,
+    stall_timeout: float = 180.0,
+    max_timeout: float = 1800.0,
+    on_progress: CloudProgressCallback | None = None,
+) -> Any:
+    """Poll a provider status callback until ready, failed, stalled, or timed out."""
+    started_at = monotonic()
+    last_activity_at = started_at
+    last_progress = -1.0
+    stalled_attempts = 0
+
+    while True:
+        snapshot = await fetch_snapshot()
+        await emit_progress(on_progress, snapshot.progress)
+
+        if snapshot.done:
+            return snapshot.payload
+        if snapshot.failed:
+            raise RuntimeError(snapshot.error_message or f"{item_label} failed")
+
+        progress_val = snapshot.progress.progress
+        speed_int = snapshot.progress.speed
+        is_progressing = False
+        if progress_val is not None and progress_val > last_progress:
+            last_progress = progress_val
+            is_progressing = True
+
+        speed_positive = speed_int is not None and speed_int > 0
+        now = monotonic()
+        if snapshot.is_active or is_progressing or speed_positive:
+            last_activity_at = now
+            stalled_attempts = 0
+        else:
+            stalled_attempts += 1
+
+        if now - started_at >= max_timeout:
+            raise TimeoutError(
+                f"{item_label} did not finish downloading within timeout ({int(max_timeout)}s, last status: {snapshot.progress.status})"
+            )
+        if max_attempts is not None:
+            if stalled_attempts >= max_attempts:
+                raise TimeoutError(
+                    f"{item_label} did not finish downloading within timeout (last status: {snapshot.progress.status})"
+                )
+        elif now - last_activity_at >= stall_timeout:
+            raise TimeoutError(
+                f"{item_label} did not finish downloading within timeout (stalled for {int(stall_timeout)}s, last status: {snapshot.progress.status})"
+            )
+
+        await asyncio.sleep(poll_interval)
 
 
 def is_info_hash(text: str) -> bool:
@@ -109,6 +213,41 @@ class BaseDebridProvider(abc.ABC):
             await self._client.aclose()
             self._client = None
             self._owns_client = False
+
+    async def _http_request(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        headers: dict[str, str] | None = None,
+        params: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
+        files: dict[str, Any] | None = None,
+        provider_label: str = "Debrid",
+    ) -> httpx.Response:
+        """Execute an HTTP request reusing the active client session or a temporary one."""
+        url = f"{self.base_url}{endpoint}"
+        request_kwargs: dict[str, Any] = {
+            "method": method,
+            "url": url,
+            "headers": headers,
+            "params": params,
+            "data": data,
+        }
+        if files is not None:
+            request_kwargs["files"] = files
+
+        if self._client is not None:
+            response = await self._client.request(**request_kwargs)
+        else:
+            async with self._create_client() as direct_client:
+                response = await direct_client.request(**request_kwargs)
+
+        if response.is_error:
+            raise RuntimeError(
+                f"{provider_label} API error {response.status_code} ({method} {endpoint}): {response.text}"
+            )
+        return response
 
     @abc.abstractmethod
     async def _request(
