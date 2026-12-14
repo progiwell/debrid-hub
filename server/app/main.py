@@ -283,6 +283,14 @@ def get_effective_rd_key(payload_key: str | None, settings: Settings) -> str:
     return settings.rd_api_key
 
 
+def get_effective_base_url(provider_name: str, settings: Settings) -> str | None:
+    """Return custom base URL override only when targeting Real-Debrid."""
+    normalized = (provider_name or "").strip().lower()
+    if normalized in ("realdebrid", "real-debrid", "rd"):
+        return settings.rd_base_url or None
+    return None
+
+
 def _compute_download_progress(
     *,
     completed_bytes: int,
@@ -338,7 +346,7 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
                 provider = get_debrid_provider(
                     provider_name=settings.debrid_provider,
                     api_key=rd_api_key,
-                    base_url=settings.rd_base_url,
+                    base_url=get_effective_base_url(settings.debrid_provider, settings),
                 )
                 job.debrid_url = provider.get_manager_url(job.link_type)
                 last_cloud_persist = 0.0
@@ -600,7 +608,7 @@ async def test_debrid_connection(
         provider = get_debrid_provider(
             provider_name=provider_name,
             api_key=api_key,
-            base_url=settings.rd_base_url,
+            base_url=get_effective_base_url(provider_name, settings),
         )
         async with provider:
             account_data = await provider.test_account()
