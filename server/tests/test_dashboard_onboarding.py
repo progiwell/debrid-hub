@@ -24,6 +24,9 @@ def test_dashboard_includes_extension_detection_meta_and_banner() -> None:
         "https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb"
         in resp.text
     )
+    assert '<option value="torbox">TorBox</option>' in resp.text
+    assert '<option value="alldebrid">AllDebrid</option>' in resp.text
+    assert "Coming Soon" not in resp.text
 
 
 def test_dashboard_bundle_includes_extension_banner_logic() -> None:
