@@ -1,8 +1,12 @@
-/** Browser-aware, dismissible extension prompt shown when extension presence marker is absent. */
+/** Browser-aware, dismissible extension install & version-mismatch banner. */
 
-export const CHROME_WEB_STORE_URL =
-  "https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb";
-export const FIREFOX_ADDONS_URL = "https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/";
+import {
+  CHROME_WEB_STORE_URL,
+  FIREFOX_ADDONS_URL,
+  buildVersionMismatchNotice,
+} from "../../../../extension/src/version_compat";
+
+export { CHROME_WEB_STORE_URL, FIREFOX_ADDONS_URL };
 export const DISMISS_STORAGE_KEY = "debrid_hub_ext_banner_dismissed";
 
 export interface ExtensionStoreTarget {
@@ -60,23 +64,23 @@ function isStandaloneMode(): boolean {
   return standaloneMedia || nav?.standalone === true;
 }
 
-function readDismissedState(): boolean {
+function readDismissedState(storageKey: string): boolean {
   try {
-    return window.localStorage.getItem(DISMISS_STORAGE_KEY) === "1";
+    return window.localStorage.getItem(storageKey) === "1";
   } catch {
     return false;
   }
 }
 
-function persistDismissedState(): void {
+function persistDismissedState(storageKey: string): void {
   try {
-    window.localStorage.setItem(DISMISS_STORAGE_KEY, "1");
+    window.localStorage.setItem(storageKey, "1");
   } catch {
     // Ignore storage quota or private browsing errors
   }
 }
 
-/** Initialize the dismissible extension banner after allowing content script handshake to run. */
+/** Initialize the dismissible extension install & version-mismatch banner. */
 export function setupExtensionBanner(delayMs = 400): void {
   const banner = document.getElementById("ext-install-banner");
   const textEl = document.getElementById("ext-install-text");
@@ -84,35 +88,64 @@ export function setupExtensionBanner(delayMs = 400): void {
   const dismissBtn = document.getElementById("btn-dismiss-ext-banner");
   if (!banner || !textEl || !linkEl || !dismissBtn) return;
 
-  if (isStandaloneMode() || readDismissedState()) return;
+  const ua = window.navigator?.userAgent || "";
+  const target = detectExtensionStoreTarget(ua);
+  const serverVersion = banner.dataset.serverVersion || "";
+  const browser: "firefox" | "chromium" =
+    target?.browser === "firefox" || /Firefox\//i.test(ua) ? "firefox" : "chromium";
 
-  const target = detectExtensionStoreTarget(window.navigator?.userAgent || "");
-  if (!target) return;
+  let dismissed = false;
+  let activeDismissKey = DISMISS_STORAGE_KEY;
+  const getDetectedVersion = (): string => document.documentElement?.dataset?.debridHubExtension || "";
+  const hideBanner = (): void => {
+    banner.classList.add("hidden");
+  };
+
+  const showMismatchIfNeeded = (extVersion: string): boolean => {
+    const notice = buildVersionMismatchNotice(extVersion, serverVersion, browser);
+    if (!notice || readDismissedState(notice.dismissKey)) {
+      hideBanner();
+      return false;
+    }
+    activeDismissKey = notice.dismissKey;
+    textEl.textContent = notice.message;
+    linkEl.href = notice.url;
+    linkEl.textContent = notice.cta;
+    banner.classList.remove("hidden");
+    return true;
+  };
+
+  dismissBtn.addEventListener("click", () => {
+    dismissed = true;
+    persistDismissedState(activeDismissKey);
+    hideBanner();
+  });
+
+  const initialExtVersion = getDetectedVersion();
+  if (initialExtVersion) {
+    showMismatchIfNeeded(initialExtVersion);
+    return;
+  }
+
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener(
+      "debrid-hub-extension-ready",
+      (evt) => {
+        const detailVersion = (evt as CustomEvent<{ version?: string }>).detail?.version || getDetectedVersion();
+        showMismatchIfNeeded(detailVersion);
+      },
+      { once: true }
+    );
+  }
+
+  if (isStandaloneMode() || readDismissedState(DISMISS_STORAGE_KEY) || !target) return;
 
   textEl.textContent = target.message;
   linkEl.href = target.url;
   linkEl.textContent = target.cta;
 
-  let dismissed = false;
-  const isDetected = (): boolean => Boolean(document.documentElement?.dataset?.debridHubExtension);
-  const hideBanner = (): void => {
-    banner.classList.add("hidden");
-  };
-
-  dismissBtn.addEventListener("click", () => {
-    dismissed = true;
-    persistDismissedState();
-    hideBanner();
-  });
-
-  if (isDetected()) {
-    hideBanner();
-    return;
-  }
-
-  document.addEventListener("debrid-hub-extension-ready", hideBanner, { once: true });
   window.setTimeout(() => {
-    if (!dismissed && !isDetected()) {
+    if (!dismissed && !getDetectedVersion()) {
       banner.classList.remove("hidden");
     }
   }, delayMs);

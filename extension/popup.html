@@ -31,6 +31,15 @@
     </button>
   </div>
 
+  <!-- Non-blocking Extension / Server Version Mismatch Notice -->
+  <div id="versionMismatchBanner" class="hidden mb-2.5 px-2.5 py-2 rounded-md border border-[var(--border)] bg-[var(--card-bg)] flex items-center justify-between gap-2 text-[11px]" role="status" aria-live="polite">
+    <span id="versionMismatchText" class="text-[var(--text)] leading-snug flex-1"></span>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <a id="versionMismatchLink" href="#" target="_blank" rel="noopener noreferrer" class="btn-primary py-0.5 px-2 text-[10px] no-underline whitespace-nowrap">Update</a>
+      <button type="button" id="dismissVersionMismatchBtn" class="btn-icon py-0.5 px-1.5 text-[10px]" aria-label="Dismiss version notice" title="Dismiss">✕</button>
+    </div>
+  </div>
+
   <nav class="tabs flex border-b border-[var(--border)] mb-3 gap-1">
     <button class="tab-btn active" id="tabJobsBtn">📊 Jobs</button>
     <button class="tab-btn" id="tabAddBtn">📥 Add</button>

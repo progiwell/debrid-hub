@@ -75,4 +75,45 @@ for (const ua of [
   assert.strictEqual(detectExtensionStoreTarget(ua), null, `Expected null for UA: ${ua}`);
 }
 
+// Shared version_compat checks
+const compatBuilt = esbuild.buildSync({
+  entryPoints: [path.join(REPO_ROOT, "extension", "src", "version_compat.ts")],
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+});
+const compatMod = { exports: {} };
+new Function("exports", "module", compatBuilt.outputFiles[0].text)(compatMod.exports, compatMod);
+const {
+  DOCKER_HUB_URL,
+  parseMajorMinor,
+  compareMajorMinor,
+  mismatchDismissKey,
+  buildVersionMismatchNotice,
+} = compatMod.exports;
+
+assert.deepStrictEqual(parseMajorMinor("0.2.0"), [0, 2]);
+assert.deepStrictEqual(parseMajorMinor("v0.3.1-beta"), [0, 3]);
+assert.strictEqual(parseMajorMinor("installed"), null);
+assert.strictEqual(parseMajorMinor(""), null);
+
+assert.strictEqual(compareMajorMinor("0.2.0", "0.2.5"), "match");
+assert.strictEqual(compareMajorMinor("0.2.0", "0.3.0"), "extension_older");
+assert.strictEqual(compareMajorMinor("0.3.1", "0.2.9"), "server_older");
+assert.strictEqual(compareMajorMinor("installed", "0.3.0"), null);
+
+assert.strictEqual(buildVersionMismatchNotice("0.2.0", "0.2.4", "chromium"), null);
+const olderExtFirefox = buildVersionMismatchNotice("0.2.0", "0.3.0", "firefox");
+assert.strictEqual(olderExtFirefox.direction, "extension_older");
+assert.strictEqual(olderExtFirefox.url, FIREFOX_ADDONS_URL);
+assert.strictEqual(olderExtFirefox.cta, "Update for Firefox");
+assert.strictEqual(olderExtFirefox.dismissKey, mismatchDismissKey("0.2.0", "0.3.0"));
+
+const olderSrv = buildVersionMismatchNotice("0.3.0", "0.2.0", "chromium");
+assert.strictEqual(olderSrv.direction, "server_older");
+assert.strictEqual(olderSrv.url, DOCKER_HUB_URL);
+assert.strictEqual(olderSrv.cta, "Docker Hub");
+assert.strictEqual(olderSrv.dismissKey, mismatchDismissKey("0.3.0", "0.2.0"));
+
 console.log("✅ All extension_banner tests passed!");

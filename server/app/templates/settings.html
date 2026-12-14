@@ -36,7 +36,7 @@
       </nav>
     </header>
 
-    <aside id="ext-install-banner" class="hidden mb-4 px-3.5 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--card-bg)] flex items-center justify-between gap-3 flex-wrap text-xs" aria-label="Browser extension recommendation">
+    <aside id="ext-install-banner" data-server-version="{{ version }}" class="hidden mb-4 px-3.5 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--card-bg)] flex items-center justify-between gap-3 flex-wrap text-xs" aria-label="Browser extension recommendation">
       <div class="flex items-center gap-2 min-w-0 flex-1"><span aria-hidden="true">🧩</span><span id="ext-install-text" class="text-[var(--text)]">Send links in 1 click with the Debrid Hub browser extension.</span></div>
       <div class="flex items-center gap-2 shrink-0"><a id="ext-install-link" href="https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb" target="_blank" rel="noopener noreferrer" class="btn-primary btn-sm no-underline">Install Extension</a><button type="button" id="btn-dismiss-ext-banner" class="btn-secondary btn-sm" aria-label="Dismiss browser extension banner">Close</button></div>
     </aside>

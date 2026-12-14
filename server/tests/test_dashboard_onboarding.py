@@ -19,6 +19,7 @@ def test_dashboard_includes_extension_detection_meta_and_banner() -> None:
     assert resp.status_code == 200
     assert '<meta name="debrid-hub-app" content="1">' in resp.text
     assert 'id="ext-install-banner"' in resp.text
+    assert 'data-server-version="' in resp.text
     assert 'id="btn-dismiss-ext-banner"' in resp.text
     assert (
         "https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb"
@@ -34,6 +35,7 @@ def test_dashboard_bundle_includes_extension_banner_logic() -> None:
     js = DASHBOARD_JS.read_text(encoding="utf-8")
     assert "debridHubExtension" in js
     assert "debrid-hub-extension-ready" in js
+    assert "debrid_hub_version_mismatch_dismissed" in js
     assert (
         "https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb"
         in js
