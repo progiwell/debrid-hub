@@ -13,10 +13,11 @@ from app.debrid.base import (
     get_provider_manager_url,
     is_info_hash,
 )
+from app.debrid.debridlink import DebridLinkProvider
 from app.debrid.realdebrid import RealDebridClient, RealDebridProvider
 from app.debrid.torbox import TorBoxProvider
 
-SUPPORTED_PROVIDERS: list[str] = ["realdebrid", "alldebrid", "torbox"]
+SUPPORTED_PROVIDERS: list[str] = ["realdebrid", "alldebrid", "torbox", "debridlink"]
 
 
 def get_debrid_provider(
@@ -37,6 +38,8 @@ def get_debrid_provider(
         return AllDebridProvider(api_key=api_key, **extra_kwargs)
     if normalized in ("torbox", "tb"):
         return TorBoxProvider(api_key=api_key, **extra_kwargs)
+    if normalized in ("debridlink", "debrid-link", "dl"):
+        return DebridLinkProvider(api_key=api_key, **extra_kwargs)
 
     raise ValueError(
         f"Unsupported debrid provider: '{provider_name}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}"
@@ -48,6 +51,7 @@ __all__ = [
     "AllDebridProvider",
     "BaseDebridProvider",
     "CloudProgressCallback",
+    "DebridLinkProvider",
     "RealDebridClient",
     "RealDebridProvider",
     "TorBoxProvider",
