@@ -3,6 +3,7 @@ const {
   extractCnlHrefUrls,
   isCnlTarget,
   extractHexKey,
+  announceExtensionToDebridHub,
 } = require("../content.js");
 
 console.log("Running content tests...");
@@ -55,5 +56,31 @@ assert.strictEqual(
   extractHexKey("function f(){ return '0123456789abcdef0123456789abcdef';}"),
   "0123456789abcdef0123456789abcdef"
 );
+
+// 6. Extension presence handshake only runs when debrid-hub-app meta tag is present
+{
+  const dispatched = [];
+  const otherDoc = {
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+    dispatchEvent: (ev) => dispatched.push(ev),
+  };
+  assert.strictEqual(announceExtensionToDebridHub(otherDoc, "0.2.0"), false);
+  assert.strictEqual(otherDoc.documentElement.dataset.debridHubExtension, undefined);
+  assert.strictEqual(dispatched.length, 0);
+
+  const hubEvents = [];
+  const hubDoc = {
+    documentElement: { dataset: {} },
+    querySelector: (selector) =>
+      selector === 'meta[name="debrid-hub-app"][content="1"]' ? {} : null,
+    dispatchEvent: (ev) => hubEvents.push(ev),
+  };
+  assert.strictEqual(announceExtensionToDebridHub(hubDoc, "0.2.1"), true);
+  assert.strictEqual(hubDoc.documentElement.dataset.debridHubExtension, "0.2.1");
+  assert.strictEqual(hubEvents.length, 1);
+  assert.strictEqual(hubEvents[0].type, "debrid-hub-extension-ready");
+  assert.strictEqual(hubEvents[0].detail.version, "0.2.1");
+}
 
 console.log("✅ All content tests passed!");

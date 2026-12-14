@@ -155,6 +155,12 @@ class TestExtensionBuild(unittest.TestCase):
         self.assertIn("https://hub.docker.com/r/progiwell/debrid-hub", detailed_body)
         self.assertIn("https://progiwell.com/tools/debrid-hub/#faq", detailed_body)
 
+    def test_popup_settings_links_server_setup_and_docker_hub(self) -> None:
+        popup_html = (extension_build.EXT_DIR / "popup.html").read_text(encoding="utf-8")
+        self.assertIn('id="serverSetupHelp"', popup_html)
+        self.assertIn("https://progiwell.com/tools/debrid-hub/#faq", popup_html)
+        self.assertIn("https://hub.docker.com/r/progiwell/debrid-hub", popup_html)
+
 
 if __name__ == "__main__":
     unittest.main()
