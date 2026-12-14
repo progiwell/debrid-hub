@@ -141,3 +141,55 @@ jobs:
       - name: Run Chromium Extension E2E
         run: |
           node extension/tests/e2e/test_chromium_e2e.mjs --docker-image debrid-hub:e2e
+
+  extension-e2e-firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: 'server/requirements*.txt'
+
+      - name: Build Extension and Server Assets
+        run: |
+          npm ci
+          npm run build
+          python3 extension/build.py --sync --validate --no-build
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt -r server/requirements-dev.txt
+
+      - name: Install rar and Firefox runtime deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rar libgtk-3-0t64 libdbus-glib-1-2 libxtst6 xz-utils bzip2 || sudo apt-get install -y rar libgtk-3-0 libdbus-glib-1-2 libxtst6 xz-utils bzip2
+
+      - name: Install Firefox for Marionette E2E
+        run: |
+          curl -fsSL "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US" -o /tmp/firefox.tar
+          sudo tar -xf /tmp/firefox.tar -C /opt
+          sudo ln -sf /opt/firefox/firefox /usr/local/bin/firefox
+          firefox --version
+
+      - name: Build Docker image
+        run: |
+          docker build -f server/Dockerfile --build-arg GIT_COMMIT="${GITHUB_SHA::7}" -t debrid-hub:e2e .
+
+      - name: Run Firefox Extension E2E
+        run: |
+          node extension/tests/e2e/test_firefox_e2e.mjs --docker-image debrid-hub:e2e
