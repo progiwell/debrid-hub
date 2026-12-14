@@ -1,4 +1,4 @@
-"""Offline unit tests for AllDebridProvider, TorBoxProvider, and shared base helpers."""
+"""Offline unit tests for AllDebridProvider, TorBoxProvider, DebridLinkProvider, and base helpers."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 from app.config import Settings
 from app.debrid import (
     AllDebridProvider,
+    DebridLinkProvider,
     TorBoxProvider,
     get_debrid_provider,
     get_provider_manager_url,
@@ -33,6 +34,11 @@ def test_factory_and_manager_urls() -> None:
         p = get_debrid_provider(alias, api_key="tb_key", base_url="https://custom.torbox.test/v1/api")
         assert isinstance(p, TorBoxProvider)
         assert p.base_url == "https://custom.torbox.test/v1/api"
+
+    for alias in ("debridlink", "debrid-link", "DL"):
+        p = get_debrid_provider(alias, api_key="dl_key", base_url="https://custom.dl.test/api/v2")
+        assert isinstance(p, DebridLinkProvider)
+        assert p.base_url == "https://custom.dl.test/api/v2"
 
     assert get_provider_manager_url("alldebrid", LinkType.HOSTER) == "https://alldebrid.com/links/"
     assert get_provider_manager_url("ad", LinkType.MAGNET) == "https://alldebrid.com/magnets/"
@@ -594,3 +600,226 @@ async def test_torbox_terminal_error_timeout_mismatch_and_torrent_file() -> None
 
         res = await provider.add_torrent_file(b"d8:announce0:e", filename="sample.torrent")
         assert res["torrent_id"] == 321
+
+
+# ---------------------------------------------------------------------------
+# DebridLinkProvider
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_debridlink_test_account_success_and_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v2/account/infos"
+        if request.headers["authorization"] == "Bearer dl_token":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "value": {
+                        "username": "dl_user",
+                        "email": "dl@example.com",
+                        "accountType": 1,
+                        "premiumExpire": 1774224000,
+                    },
+                },
+            )
+        if request.headers["authorization"] == "Bearer dl_left":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "value": {
+                        "username": "dl_left_u",
+                        "isPremium": True,
+                        "premiumLeft": 3600,
+                    },
+                },
+            )
+        return httpx.Response(200, json={"success": False, "error": "badToken"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        info = await DebridLinkProvider(api_key="dl_token", client=mock_client).test_account()
+        assert info == {
+            "valid": True,
+            "provider": "debridlink",
+            "username": "dl_user",
+            "email": "dl@example.com",
+            "type": "premium",
+            "expiration": "2026-03-23T00:00:00Z",
+        }
+
+        left_info = await DebridLinkProvider(api_key="dl_left", client=mock_client).test_account()
+        assert left_info["type"] == "premium"
+        assert left_info["expiration"] is not None
+
+        with pytest.raises(RuntimeError, match="badToken"):
+            await DebridLinkProvider(api_key="bad", client=mock_client).test_account()
+
+    with pytest.raises(ValueError, match="Debrid-Link API key is required"):
+        await DebridLinkProvider(api_key="").test_account()
+
+
+@pytest.mark.asyncio
+async def test_debridlink_hoster_resolve_single_and_list() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/api/v2/downloader/add"
+        form = parse_qs(request.read().decode())
+        if form["url"] == ["https://1fichier.com/?multi"]:
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "value": [
+                        {"downloadUrl": "https://cdn.dl.com/f1.rar", "filename": "f1.rar", "filesize": 100},
+                        {"url": "https://cdn.dl.com/f2.rar", "name": "f2.rar", "size": 200},
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "value": {
+                    "downloadUrl": "https://cdn.dl.com/movie.mkv",
+                    "filename": "movie.mkv",
+                    "filesize": 4096,
+                },
+            },
+        )
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = DebridLinkProvider(api_key="dl_token", client=mock_client)
+        single = await provider.resolve_to_direct_files(
+            "https://rapidgator.net/file/1", on_progress=updates.append
+        )
+        multi = await provider.resolve_to_direct_files("https://1fichier.com/?multi")
+
+    assert single == [ResolvedFile(url="https://cdn.dl.com/movie.mkv", filename="movie.mkv", filesize=4096)]
+    assert updates[0].status == "downloaded"
+    assert updates[0].debrid_url == "https://debrid-link.com/webapp/downloader"
+    assert multi == [
+        ResolvedFile(url="https://cdn.dl.com/f1.rar", filename="f1.rar", filesize=100),
+        ResolvedFile(url="https://cdn.dl.com/f2.rar", filename="f2.rar", filesize=200),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_debridlink_magnet_polling_and_torrent_file() -> None:
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        if request.url.path == "/api/v2/seedbox/add":
+            ct = request.headers.get("content-type", "")
+            if "multipart/form-data" in ct:
+                assert b"sample.torrent" in request.content
+                return httpx.Response(200, json={"success": True, "value": {"id": "dl_t_file"}})
+            form = parse_qs(request.read().decode())
+            assert form["url"] == ["magnet:?xt=urn:btih:dl123"]
+            return httpx.Response(200, json={"success": True, "value": {"id": "dl_t1"}})
+        if request.url.path == "/api/v2/seedbox/list":
+            poll_count += 1
+            if poll_count == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "value": [
+                            {
+                                "id": "dl_t1",
+                                "name": "Debian.ISO",
+                                "downloadPercent": 50.0,
+                                "downloadSpeed": 512000,
+                                "peersConnected": 12,
+                                "status": 4,
+                                "files": [],
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "value": [
+                        {
+                            "id": "dl_t1",
+                            "name": "Debian.ISO",
+                            "downloadPercent": 100.0,
+                            "status": 100,
+                            "files": [
+                                {"name": "debian.iso", "size": 2000, "downloadUrl": "https://cdn.dl.com/debian.iso"},
+                                {"name": "debian.sha", "size": 64, "downloadUrl": "https://cdn.dl.com/debian.sha"},
+                            ],
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = DebridLinkProvider(api_key="dl_token", client=mock_client)
+        files = await provider.resolve_to_direct_files(
+            "magnet:?xt=urn:btih:dl123", poll_interval=0.001, on_progress=updates.append
+        )
+        t_entry = await provider.add_torrent_file(b"d8:announce0:e", filename="sample.torrent")
+        assert t_entry["id"] == "dl_t_file"
+
+    assert poll_count == 2
+    assert files == [
+        ResolvedFile(url="https://cdn.dl.com/debian.iso", filename="debian.iso", filesize=2000),
+        ResolvedFile(url="https://cdn.dl.com/debian.sha", filename="debian.sha", filesize=64),
+    ]
+    assert updates[0].status == "downloading"
+    assert updates[0].progress == 50.0
+    assert updates[0].speed_display == "500 KB/s"
+    assert updates[0].seeders == 12
+    assert updates[0].debrid_url == "https://debrid-link.com/webapp/seedbox"
+    assert updates[1].status == "downloaded"
+    assert updates[1].progress == 100.0
+
+
+@pytest.mark.asyncio
+async def test_debridlink_errors_mismatch_and_timeout() -> None:
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/seedbox/add":
+            return httpx.Response(200, json={"success": True, "value": {"id": "dl_err"}})
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "value": [{"id": "dl_err", "downloadPercent": 0, "errorString": "dead torrent", "files": []}],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as mock_client:
+        with pytest.raises(RuntimeError, match="dead torrent"):
+            await DebridLinkProvider(api_key="dl_token", client=mock_client).resolve_to_direct_files(
+                "magnet:?xt=urn:btih:err", poll_interval=0.001
+            )
+
+    def mismatch_and_timeout_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/seedbox/add":
+            return httpx.Response(200, json={"success": True, "value": {"id": "dl_stall"}})
+        if request.url.params.get("ids") == "missing":
+            return httpx.Response(200, json={"success": True, "value": [{"id": "other_id"}]})
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "value": [{"id": "dl_stall", "downloadPercent": 0, "waiting": True, "files": []}],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(mismatch_and_timeout_handler)) as mock_client:
+        provider = DebridLinkProvider(api_key="dl_token", client=mock_client)
+        with pytest.raises(RuntimeError, match="Torrent missing not found"):
+            await provider.get_seedbox_item("missing")
+        with pytest.raises(TimeoutError, match="did not finish downloading within timeout"):
+            await provider.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:stall", poll_interval=0.001, max_attempts=2
+            )
