@@ -330,9 +330,10 @@ def test_promote_release_script_syntax_help_and_dry_run():
     assert "--dry-run" in help_res.stdout
     assert "--skip-live" in help_res.stdout
     assert "--skip-docker" in help_res.stdout
+    assert "--direct-push" in help_res.stdout
     assert "--post-deploy-url" in help_res.stdout
 
-    dry_res = subprocess.run(
+    pr_dry_res = subprocess.run(
         [
             str(script),
             "--dry-run",
@@ -348,11 +349,21 @@ def test_promote_release_script_syntax_help_and_dry_run():
         text=True,
         check=False,
     )
-    assert dry_res.returncode == 0, f"STDOUT:\n{dry_res.stdout}\nSTDERR:\n{dry_res.stderr}"
-    assert "[DRY-RUN]" in dry_res.stdout
-    assert "test:e2e:firefox" in dry_res.stdout
-    assert "test_container_e2e.py" in dry_res.stdout
-    assert "git merge --ff-only dev" in dry_res.stdout
+    assert pr_dry_res.returncode == 0, f"STDOUT:\n{pr_dry_res.stdout}\nSTDERR:\n{pr_dry_res.stderr}"
+    assert "[DRY-RUN]" in pr_dry_res.stdout
+    assert pr_dry_res.stdout.index("git checkout dev") < pr_dry_res.stdout.index("npm run build")
+    assert "test:e2e:firefox" in pr_dry_res.stdout
+    assert "test_container_e2e.py" in pr_dry_res.stdout
+    assert "gh pr create --base main --head dev --fill" in pr_dry_res.stdout
+
+    direct_dry_res = subprocess.run(
+        [str(script), "--dry-run", "--skip-live", "--direct-push", "--source", "dev", "--target", "main"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert direct_dry_res.returncode == 0, direct_dry_res.stderr
+    assert "git merge --ff-only dev" in direct_dry_res.stdout
 
     ci_block = subprocess.run(
         [str(script), "--dry-run"],

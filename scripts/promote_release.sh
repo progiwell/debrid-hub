@@ -19,6 +19,7 @@ POST_DEPLOY_URL=""
 DRY_RUN=0
 SKIP_LIVE=0
 SKIP_DOCKER=0
+DIRECT_PUSH=0
 IMAGE_TAG="debrid-hub:promote"
 
 usage() {
@@ -26,9 +27,10 @@ usage() {
 Usage: ./scripts/promote_release.sh [OPTIONS]
 
 Options:
-  --source <branch>           Source branch to promote (default: dev)
+  --source <branch>           Source branch to test and promote (default: dev)
   --target <branch>           Target branch to merge into (default: main)
   --post-deploy-url <url>     Optional deployed hub URL for post-promote /health check
+  --direct-push               Fast-forward merge and push directly (for unprotected targets; default opens a PR)
   --skip-docker               Skip Docker image build and Container/Browser E2E checks
   --skip-live                 Skip Tier 2B live Real-Debrid verification
   --dry-run                   Print planned promotion stages without executing commands
@@ -58,6 +60,9 @@ while [ "$#" -gt 0 ]; do
             ;;
         --skip-live)
             SKIP_LIVE=1
+            ;;
+        --direct-push)
+            DIRECT_PUSH=1
             ;;
         --dry-run)
             DRY_RUN=1
@@ -105,6 +110,9 @@ fi
 
 PYTEST_BIN="$(resolve_pytest)"
 
+echo "==> [Pre-flight] Checking out ${SOURCE_BRANCH} before running verification gates"
+run_cmd git checkout "${SOURCE_BRANCH}"
+
 echo "==> [Stage 1/5] Build frontend & run offline unit tests"
 run_cmd npm run build
 run_cmd npm run typecheck
@@ -132,10 +140,15 @@ else
 fi
 
 echo "==> [Stage 4/5] Promote ${SOURCE_BRANCH} -> ${TARGET_BRANCH}"
-run_cmd git checkout "${TARGET_BRANCH}"
-run_cmd git pull --ff-only origin "${TARGET_BRANCH}"
-run_cmd git merge --ff-only "${SOURCE_BRANCH}"
-run_cmd git push origin "${TARGET_BRANCH}"
+if [ "${DIRECT_PUSH}" -eq 1 ]; then
+    run_cmd git checkout "${TARGET_BRANCH}"
+    run_cmd git pull --ff-only origin "${TARGET_BRANCH}"
+    run_cmd git merge --ff-only "${SOURCE_BRANCH}"
+    run_cmd git push origin "${TARGET_BRANCH}"
+else
+    run_cmd git push -u origin "${SOURCE_BRANCH}"
+    run_cmd gh pr create --base "${TARGET_BRANCH}" --head "${SOURCE_BRANCH}" --fill
+fi
 
 echo "==> [Stage 5/5] Post-deploy verification"
 if [ -n "${POST_DEPLOY_URL}" ]; then

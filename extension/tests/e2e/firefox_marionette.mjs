@@ -72,9 +72,12 @@ export class FirefoxMarionetteClient {
       const colonIdx = this.buffer.indexOf(0x3a);
       if (colonIdx === -1) return;
       const lenStr = this.buffer.subarray(0, colonIdx).toString("ascii");
+      if (!/^\d+$/.test(lenStr)) {
+        throw new Error(`Invalid Marionette frame header: ${lenStr}`);
+      }
       const byteLen = Number.parseInt(lenStr, 10);
       if (!Number.isFinite(byteLen) || byteLen < 0) {
-        throw new Error(`Invalid Marionette frame header: ${lenStr}`);
+        throw new Error(`Invalid Marionette frame length: ${lenStr}`);
       }
       const frameEnd = colonIdx + 1 + byteLen;
       if (this.buffer.length < frameEnd) return;
@@ -203,6 +206,27 @@ export class FirefoxMarionetteClient {
       await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error(`Timed out waiting for new window handle after opening ${url}`);
+  }
+
+  async getExtensionConsoleErrors() {
+    await this.setContext("chrome");
+    try {
+      return (await this.executeScript(
+        `const errors = [];
+         for (const msg of Services.console.getMessageArray()) {
+           if (msg instanceof Ci.nsIScriptError) {
+             const flag = msg.flags || 0;
+             const isWarnOrInfo = (flag & (Ci.nsIScriptError.warningFlag | Ci.nsIScriptError.infoFlag)) !== 0;
+             if (!isWarnOrInfo && String(msg.sourceName || "").startsWith("moz-extension://")) {
+               errors.push(msg.errorMessage || msg.message || String(msg));
+             }
+           }
+         }
+         return errors;`,
+      )) || [];
+    } finally {
+      await this.setContext("content");
+    }
   }
 
   close() {

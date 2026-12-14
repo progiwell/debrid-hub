@@ -146,6 +146,7 @@ async function main() {
       [],
       "popup CSS and tab layout",
     );
+    assert.deepEqual(await client.getExtensionConsoleErrors(), [], "Unexpected moz-extension:// console errors on load");
 
     // 2. Non-loopback plain-HTTP fetch() Settings Save + Test Connection
     await client.executeScript(
@@ -244,6 +245,7 @@ async function main() {
     const allExtracted = new Set(jobs.flatMap((j) => j.extracted_files || []));
     if (modeArgs[0] === "--docker-image") assert.ok(allExtracted.has("hello_zip.txt"), "Expected extracted hello_zip.txt");
     if (hasRar) assert.ok(allExtracted.has("hello_rar.txt"), "Expected extracted hello_rar.txt");
+    assert.deepEqual(await client.getExtensionConsoleErrors(), [], "Unexpected moz-extension:// console errors after E2E flow");
 
     // 6. Revoked host permission UI prompt check in Firefox popup
     await client.switchToWindow(popupHandle);
