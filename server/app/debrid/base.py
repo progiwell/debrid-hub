@@ -96,12 +96,17 @@ async def poll_until_ready(
     *,
     item_label: str,
     poll_interval: float = 2.0,
-    max_attempts: int | None = None,
+    max_stalled_attempts: int | None = None,
     stall_timeout: float = 180.0,
     max_timeout: float = 1800.0,
     on_progress: CloudProgressCallback | None = None,
 ) -> Any:
-    """Poll a provider status callback until ready, failed, stalled, or timed out."""
+    """Poll a provider status callback until ready, failed, stalled, or timed out.
+
+    ``max_stalled_attempts`` bounds consecutive stalled polls (resetting whenever
+    progress advances or the provider reports active transfer), while ``max_timeout``
+    enforces a hard wall-clock upper bound.
+    """
     started_at = monotonic()
     last_activity_at = started_at
     last_progress = -1.0
@@ -135,8 +140,8 @@ async def poll_until_ready(
             raise TimeoutError(
                 f"{item_label} did not finish downloading within timeout ({int(max_timeout)}s, last status: {snapshot.progress.status})"
             )
-        if max_attempts is not None:
-            if stalled_attempts >= max_attempts:
+        if max_stalled_attempts is not None:
+            if stalled_attempts >= max_stalled_attempts:
                 raise TimeoutError(
                     f"{item_label} did not finish downloading within timeout (last status: {snapshot.progress.status})"
                 )

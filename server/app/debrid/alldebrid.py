@@ -47,6 +47,7 @@ class AllDebridProvider(BaseDebridProvider):
         endpoint: str,
         params: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
+        files: dict[str, Any] | None = None,
     ) -> httpx.Response:
         """Issue an authenticated HTTP request to the AllDebrid REST API."""
         if not self.api_key:
@@ -61,6 +62,7 @@ class AllDebridProvider(BaseDebridProvider):
             },
             params=params,
             data=data,
+            files=files,
             provider_label="AllDebrid",
         )
 
@@ -98,18 +100,41 @@ class AllDebridProvider(BaseDebridProvider):
             raise RuntimeError(f"AllDebrid magnet upload error: {msg}")
         return entry
 
+    async def add_torrent_file(
+        self,
+        torrent_bytes: bytes,
+        filename: str = "upload.torrent",
+    ) -> dict[str, Any]:
+        """Upload a raw .torrent file to AllDebrid via POST /v4/magnet/upload/file."""
+        response = await self._request(
+            "POST",
+            "/magnet/upload/file",
+            files={"files[]": (filename, torrent_bytes, "application/x-bittorrent")},
+        )
+        data = self._unwrap(response, "/magnet/upload/file")
+        entries = data.get("files") or []
+        if not entries:
+            raise RuntimeError(f"No torrent entry returned by AllDebrid upload/file: {data}")
+        entry = entries[0]
+        if entry.get("error"):
+            err = entry["error"]
+            msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+            raise RuntimeError(f"AllDebrid torrent file upload error: {msg}")
+        return entry
+
     async def get_magnet_status(self, magnet_id: int | str) -> dict[str, Any]:
         """Fetch current status and generated links for an AllDebrid magnet."""
         response = await self._request("GET", "/magnet/status", params={"id": str(magnet_id)})
         data = self._unwrap(response, "/magnet/status")
         magnets = data.get("magnets")
         if isinstance(magnets, dict):
-            return magnets
-        if isinstance(magnets, list) and magnets:
+            if magnets.get("id") is None or str(magnets.get("id")) == str(magnet_id):
+                return magnets
+            raise RuntimeError(f"Magnet {magnet_id} not found in AllDebrid status response: {data}")
+        if isinstance(magnets, list):
             for item in magnets:
                 if str(item.get("id")) == str(magnet_id):
                     return item
-            return magnets[0]
         raise RuntimeError(f"Magnet {magnet_id} not found in AllDebrid status response: {data}")
 
     async def resolve_to_direct_files(
@@ -207,7 +232,7 @@ class AllDebridProvider(BaseDebridProvider):
             _fetch_snapshot,
             item_label=f"Magnet {magnet_id}",
             poll_interval=poll_interval,
-            max_attempts=max_attempts,
+            max_stalled_attempts=max_attempts,
             stall_timeout=stall_timeout,
             max_timeout=max_timeout,
             on_progress=on_progress,

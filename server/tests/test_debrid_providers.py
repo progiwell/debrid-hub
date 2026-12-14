@@ -322,3 +322,54 @@ async def test_alldebrid_magnet_errors_and_timeouts() -> None:
             await provider.resolve_to_direct_files(
                 "magnet:?xt=urn:btih:stall", poll_interval=0.001, stall_timeout=180.0
             )
+
+
+@pytest.mark.asyncio
+async def test_alldebrid_get_magnet_status_rejects_mismatched_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"magnets": [{"id": 999, "status": "Ready", "statusCode": 4}]},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = AllDebridProvider(api_key="ad_token", client=mock_client)
+        with pytest.raises(RuntimeError, match="Magnet 888 not found"):
+            await provider.get_magnet_status(888)
+
+
+@pytest.mark.asyncio
+async def test_alldebrid_add_torrent_file_success_and_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/v4/magnet/upload/file"
+        assert "multipart/form-data" in request.headers["content-type"]
+        assert b"d8:announce" in request.content
+        if b"bad.torrent" in request.content:
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {"files": [{"error": {"code": "MAGNET_INVALID_FILE", "message": "Invalid torrent"}}]},
+                },
+            )
+        assert b"sample.torrent" in request.content
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {"files": [{"id": 555, "name": "sample", "size": 1234, "ready": True}]},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = AllDebridProvider(api_key="ad_token", client=mock_client)
+        entry = await provider.add_torrent_file(b"d8:announce0:e", filename="sample.torrent")
+        assert entry["id"] == 555
+        assert entry["ready"] is True
+
+        with pytest.raises(RuntimeError, match="Invalid torrent"):
+            await provider.add_torrent_file(b"d8:announce0:e", filename="bad.torrent")
