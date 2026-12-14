@@ -693,6 +693,47 @@ const keyCard = document.getElementById("key-card") as HTMLElement | null;
 const keyCardMasked = document.getElementById("active-key-masked") as HTMLElement | null;
 const keyEditBox = document.getElementById("key-edit-box") as HTMLElement | null;
 const apiKeyInput = document.getElementById("api-key") as HTMLInputElement | null;
+const providerSelect = document.getElementById("provider") as HTMLSelectElement | null;
+const apiKeyHintLink = document.getElementById("api-key-hint-link") as HTMLAnchorElement | null;
+
+const PROVIDER_TOKEN_META: Record<string, { placeholder: string; url: string; label: string }> = {
+  realdebrid: {
+    placeholder: "Paste new Real-Debrid API token...",
+    url: "https://real-debrid.com/apitoken",
+    label: "real-debrid.com/apitoken",
+  },
+  alldebrid: {
+    placeholder: "Paste new AllDebrid API key...",
+    url: "https://alldebrid.com/apikeys",
+    label: "alldebrid.com/apikeys",
+  },
+  torbox: {
+    placeholder: "Paste new TorBox API key...",
+    url: "https://torbox.app/settings",
+    label: "torbox.app/settings",
+  },
+  debridlink: {
+    placeholder: "Paste new Debrid-Link API key...",
+    url: "https://debrid-link.com/webapp/apikey",
+    label: "debrid-link.com/webapp/apikey",
+  },
+  premiumize: {
+    placeholder: "Paste new Premiumize API key...",
+    url: "https://www.premiumize.me/account",
+    label: "premiumize.me/account",
+  },
+};
+
+function updateProviderTokenHint(provider: string | undefined): void {
+  const meta = PROVIDER_TOKEN_META[(provider || "realdebrid").toLowerCase()] || PROVIDER_TOKEN_META.realdebrid;
+  if (apiKeyInput) apiKeyInput.placeholder = meta.placeholder;
+  if (apiKeyHintLink) {
+    apiKeyHintLink.href = meta.url;
+    apiKeyHintLink.textContent = meta.label;
+  }
+}
+
+providerSelect?.addEventListener("change", () => updateProviderTokenHint(providerSelect.value));
 const btnEditKey = document.getElementById("btn-edit-key") as HTMLButtonElement | null;
 const btnCancelEditKey = document.getElementById("btn-cancel-edit-key") as HTMLButtonElement | null;
 const btnToggleKeyVisibility = document.getElementById("btn-toggle-key-visibility") as HTMLButtonElement | null;
@@ -755,6 +796,7 @@ async function loadConfig(): Promise<void> {
     const cleanupEl = document.getElementById("cleanup-extract") as HTMLInputElement | null;
 
     if (providerEl) providerEl.value = data.debrid_provider;
+    updateProviderTokenHint(data.debrid_provider);
     if (maxConnEl) maxConnEl.value = String(data.aria2c_max_connections);
     if (concEl) concEl.value = String(data.max_concurrent_downloads);
     if (autoExtractEl) autoExtractEl.checked = data.auto_extract;

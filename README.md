@@ -89,6 +89,16 @@ docker compose -f server/docker-compose.yml up -d
 
 Following the [TRaSH Guides](https://trash-guides.info/File-and-Folder-Structure/How-to-set-up/Docker/) directory standard, the default download path is `/data/downloads`, enabling instant atomic moves/hardlinks into media managers (Sonarr, Radarr, Plex).
 
+### Supported Debrid Providers
+
+| Provider | Config Key (`DEBRID_PROVIDER`) | Aliases | API Token Source |
+| :--- | :--- | :--- | :--- |
+| **Real-Debrid** | `realdebrid` (default) | `real-debrid`, `rd` | [real-debrid.com/apitoken](https://real-debrid.com/apitoken) |
+| **AllDebrid** | `alldebrid` | `all-debrid`, `ad` | [alldebrid.com/apikeys](https://alldebrid.com/apikeys) |
+| **TorBox** | `torbox` | `tb` | [torbox.app/settings](https://torbox.app/settings) |
+| **Debrid-Link** | `debridlink` | `debrid-link`, `dl` | [debrid-link.com/webapp/apikey](https://debrid-link.com/webapp/apikey) |
+| **Premiumize** | `premiumize` | `premiumize.me`, `pm` | [premiumize.me/account](https://www.premiumize.me/account) |
+
 ---
 
 ## 📦 Release Channels & Docker Image Tags

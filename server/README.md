@@ -11,7 +11,12 @@ Lean, lightweight Real-Debrid server downloader daemon designed for any standard
 
 - Docker Engine and Docker Compose.
 - A host download directory (e.g., `/data/downloads`).
-- Real-Debrid API token from [real-debrid.com/apitoken](https://real-debrid.com/apitoken).
+- An API token from any supported Debrid provider:
+  - **Real-Debrid** (`realdebrid`, default): [real-debrid.com/apitoken](https://real-debrid.com/apitoken)
+  - **AllDebrid** (`alldebrid`): [alldebrid.com/apikeys](https://alldebrid.com/apikeys)
+  - **TorBox** (`torbox`): [torbox.app/settings](https://torbox.app/settings)
+  - **Debrid-Link** (`debridlink`): [debrid-link.com/webapp/apikey](https://debrid-link.com/webapp/apikey)
+  - **Premiumize** (`premiumize`): [premiumize.me/account](https://www.premiumize.me/account)
 
 ---
 

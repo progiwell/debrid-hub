@@ -1,4 +1,4 @@
-"""Offline unit tests for AllDebridProvider, TorBoxProvider, DebridLinkProvider, and base helpers."""
+"""Offline unit tests for AllDebridProvider, TorBoxProvider, DebridLinkProvider, PremiumizeProvider, and base helpers."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ import httpx
 import pytest
 from app.config import Settings
 from app.debrid import (
+    SUPPORTED_PROVIDERS,
     AllDebridProvider,
     DebridLinkProvider,
+    PremiumizeProvider,
     TorBoxProvider,
     get_debrid_provider,
     get_provider_manager_url,
@@ -21,6 +23,8 @@ from app.schemas import CloudProgress, LinkType, ResolvedFile
 
 
 def test_factory_and_manager_urls() -> None:
+    assert SUPPORTED_PROVIDERS == ["realdebrid", "alldebrid", "torbox", "debridlink", "premiumize"]
+
     for alias in ("alldebrid", "all-debrid", "AD"):
         p = get_debrid_provider(alias, api_key="ad_key")
         assert isinstance(p, AllDebridProvider)
@@ -39,6 +43,11 @@ def test_factory_and_manager_urls() -> None:
         p = get_debrid_provider(alias, api_key="dl_key", base_url="https://custom.dl.test/api/v2")
         assert isinstance(p, DebridLinkProvider)
         assert p.base_url == "https://custom.dl.test/api/v2"
+
+    for alias in ("premiumize", "premiumize.me", "PM"):
+        p = get_debrid_provider(alias, api_key="pm_key", base_url="https://custom.pm.test/api")
+        assert isinstance(p, PremiumizeProvider)
+        assert p.base_url == "https://custom.pm.test/api"
 
     assert get_provider_manager_url("alldebrid", LinkType.HOSTER) == "https://alldebrid.com/links/"
     assert get_provider_manager_url("ad", LinkType.MAGNET) == "https://alldebrid.com/magnets/"
@@ -819,6 +828,209 @@ async def test_debridlink_errors_mismatch_and_timeout() -> None:
         provider = DebridLinkProvider(api_key="dl_token", client=mock_client)
         with pytest.raises(RuntimeError, match="Torrent missing not found"):
             await provider.get_seedbox_item("missing")
+        with pytest.raises(TimeoutError, match="did not finish downloading within timeout"):
+            await provider.resolve_to_direct_files(
+                "magnet:?xt=urn:btih:stall", poll_interval=0.001, max_attempts=2
+            )
+
+
+# ---------------------------------------------------------------------------
+# PremiumizeProvider
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_premiumize_test_account_success_and_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/account/info"
+        if request.headers["authorization"] == "Bearer pm_token":
+            return httpx.Response(
+                200,
+                json={"status": "success", "customer_id": "7654321", "premium_until": 1774224000},
+            )
+        if request.headers["authorization"] == "Bearer pm_free":
+            return httpx.Response(
+                200,
+                json={"status": "success", "customer_id": "111", "premium_until": 0},
+            )
+        return httpx.Response(200, json={"status": "error", "message": "Invalid apikey"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        info = await PremiumizeProvider(api_key="pm_token", client=mock_client).test_account()
+        assert info == {
+            "valid": True,
+            "provider": "premiumize",
+            "username": "7654321",
+            "email": None,
+            "type": "premium",
+            "expiration": "2026-03-23T00:00:00Z",
+        }
+        free_info = await PremiumizeProvider(api_key="pm_free", client=mock_client).test_account()
+        assert free_info["type"] == "free"
+        assert free_info["expiration"] is None
+
+        with pytest.raises(RuntimeError, match="Invalid apikey"):
+            await PremiumizeProvider(api_key="bad", client=mock_client).test_account()
+
+    with pytest.raises(ValueError, match="Premiumize API key is required"):
+        await PremiumizeProvider(api_key="").test_account()
+
+
+@pytest.mark.asyncio
+async def test_premiumize_hoster_and_cached_magnet_directdl() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/transfer/directdl"
+        src = parse_qs(request.read().decode())["src"][0]
+        if src.startswith("magnet:?"):
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "content": [
+                        {"name": "cached.mkv", "size": 2048, "link": "https://pm.cdn/cached.mkv"},
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "location": "https://pm.cdn/hoster.zip",
+                "filename": "hoster.zip",
+                "filesize": 1024,
+            },
+        )
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = PremiumizeProvider(api_key="pm_token", client=mock_client)
+        hoster_files = await provider.resolve_to_direct_files(
+            "https://rapidgator.net/file/1", on_progress=updates.append
+        )
+        magnet_files = await provider.resolve_to_direct_files("magnet:?xt=urn:btih:cached")
+
+    assert hoster_files == [ResolvedFile(url="https://pm.cdn/hoster.zip", filename="hoster.zip", filesize=1024)]
+    assert updates[0].status == "downloaded"
+    assert updates[0].debrid_url == "https://www.premiumize.me/files"
+    assert magnet_files == [ResolvedFile(url="https://pm.cdn/cached.mkv", filename="cached.mkv", filesize=2048)]
+
+
+@pytest.mark.asyncio
+async def test_premiumize_uncached_magnet_polling_folder_and_torrent_file() -> None:
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        if request.url.path == "/api/transfer/directdl":
+            return httpx.Response(200, json={"status": "error", "message": "Not cached"})
+        if request.url.path == "/api/transfer/create":
+            ct = request.headers.get("content-type", "")
+            if "multipart/form-data" in ct:
+                assert b"sample.torrent" in request.content
+                return httpx.Response(200, json={"status": "success", "id": "pm_tr_file"})
+            return httpx.Response(200, json={"status": "success", "id": "pm_tr1", "name": "Arch.ISO"})
+        if request.url.path == "/api/transfer/list":
+            poll_count += 1
+            if poll_count == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "success",
+                        "transfers": [{"id": "pm_tr1", "name": "Arch.ISO", "status": "running", "progress": 0.6}],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "transfers": [
+                        {"id": "pm_tr1", "name": "Arch.ISO", "status": "finished", "folder_id": "fld_1"}
+                    ],
+                },
+            )
+        if request.url.path == "/api/folder/list":
+            fid = request.url.params.get("id")
+            if fid == "fld_1":
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "success",
+                        "content": [
+                            {"type": "folder", "id": "fld_sub", "name": "sub"},
+                            {"type": "file", "name": "arch.iso", "size": 5000, "link": "https://pm.cdn/arch.iso"},
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "content": [
+                        {"type": "file", "name": "arch.sig", "size": 64, "stream_link": "https://pm.cdn/arch.sig"},
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        provider = PremiumizeProvider(api_key="pm_token", client=mock_client)
+        files = await provider.resolve_to_direct_files(
+            "magnet:?xt=urn:btih:uncached", poll_interval=0.001, on_progress=updates.append
+        )
+        t_res = await provider.add_torrent_file(b"d8:announce0:e", filename="sample.torrent")
+        assert t_res["id"] == "pm_tr_file"
+
+    assert poll_count == 2
+    assert files == [
+        ResolvedFile(url="https://pm.cdn/arch.iso", filename="arch.iso", filesize=5000),
+        ResolvedFile(url="https://pm.cdn/arch.sig", filename="arch.sig", filesize=64),
+    ]
+    assert updates[0].status == "downloading"
+    assert updates[0].progress == 60.0
+    assert updates[0].debrid_url == "https://www.premiumize.me/transfers"
+    assert updates[1].status == "downloaded"
+    assert updates[1].progress == 100.0
+
+
+@pytest.mark.asyncio
+async def test_premiumize_errors_mismatch_and_timeout() -> None:
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/transfer/directdl":
+            return httpx.Response(200, json={"status": "error", "message": "Not cached"})
+        if request.url.path == "/api/transfer/create":
+            return httpx.Response(200, json={"status": "success", "id": "pm_err"})
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "transfers": [{"id": "pm_err", "status": "error", "message": "Dead swarm"}],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as mock_client:
+        with pytest.raises(RuntimeError, match="Dead swarm"):
+            await PremiumizeProvider(api_key="pm_token", client=mock_client).resolve_to_direct_files(
+                "magnet:?xt=urn:btih:err", poll_interval=0.001
+            )
+
+    def mismatch_and_timeout_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/transfer/directdl":
+            return httpx.Response(200, json={"status": "error", "message": "Not cached"})
+        if request.url.path == "/api/transfer/create":
+            return httpx.Response(200, json={"status": "success", "id": "pm_stall"})
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "transfers": [{"id": "pm_stall", "status": "waiting", "progress": 0}],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(mismatch_and_timeout_handler)) as mock_client:
+        provider = PremiumizeProvider(api_key="pm_token", client=mock_client)
+        with pytest.raises(RuntimeError, match="Transfer missing not found"):
+            await provider.get_transfer_status("missing")
         with pytest.raises(TimeoutError, match="did not finish downloading within timeout"):
             await provider.resolve_to_direct_files(
                 "magnet:?xt=urn:btih:stall", poll_interval=0.001, max_attempts=2

@@ -93,8 +93,10 @@
           <label for="provider">Debrid Provider</label>
           <select id="provider">
             <option value="realdebrid">Real-Debrid</option>
-            <option value="torbox">TorBox</option>
             <option value="alldebrid">AllDebrid</option>
+            <option value="torbox">TorBox</option>
+            <option value="debridlink">Debrid-Link</option>
+            <option value="premiumize">Premiumize</option>
           </select>
         </div>
 
@@ -143,8 +145,8 @@
                 Cancel
               </button>
             </div>
-            <small class="block mt-1 text-[var(--text-muted)] text-xs">
-              Found at <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer" class="text-[var(--info)] underline">real-debrid.com/apitoken</a>
+            <small id="api-key-hint" class="block mt-1 text-[var(--text-muted)] text-xs">
+              Found at <a id="api-key-hint-link" href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer" class="text-[var(--info)] underline">real-debrid.com/apitoken</a>
             </small>
           </div>
         </div>
