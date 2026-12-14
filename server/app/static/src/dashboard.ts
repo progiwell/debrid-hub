@@ -11,6 +11,7 @@ import type {
   TestDebridResponse,
 } from "../../../../extension/src/types";
 import { setupHomeScreenInstall } from "./install_prompt";
+import { setupExtensionBanner } from "./extension_banner";
 
 type DashboardTab = "jobs" | "add" | "settings";
 
@@ -856,3 +857,4 @@ if (window.location.hash === "#add") {
 }
 setupLiveUpdates();
 setupHomeScreenInstall();
+setupExtensionBanner();
