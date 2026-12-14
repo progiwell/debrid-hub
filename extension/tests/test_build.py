@@ -139,6 +139,22 @@ class TestExtensionBuild(unittest.TestCase):
                 self.assertFalse(any(m.startswith("dist/") for m in members))
                 self.assertFalse(any(m.endswith(".DS_Store") for m in members))
 
+    def test_store_listing_copy_has_no_duplicate_opening_line(self) -> None:
+        listing = (REPO_ROOT / "CHROMEWEBSTORE.md").read_text(encoding="utf-8")
+        marker = "**Detailed Description**"
+        self.assertIn(marker, listing)
+        section = listing.split(marker, 1)[1]
+        fence_start = section.index("```text\n") + len("```text\n")
+        fence_end = section.index("\n```", fence_start)
+        detailed_body = section[fence_start:fence_end]
+        self.assertTrue(detailed_body.startswith("Simplify your Debrid downloads.\n"))
+        self.assertNotIn(
+            "straight from your browser to your self-hosted Debrid Hub server—all in a couple of clicks",
+            detailed_body,
+        )
+        self.assertIn("https://hub.docker.com/r/progiwell/debrid-hub", detailed_body)
+        self.assertIn("https://progiwell.com/tools/debrid-hub/#faq", detailed_body)
+
 
 if __name__ == "__main__":
     unittest.main()

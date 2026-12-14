@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Debrid Hub
 
-> Last Updated: 2026-12-05
+> Last Updated: 2026-12-13
 
 ## Store Listing
 
@@ -15,11 +15,11 @@ Send magnet links, .torrent files, info-hashes, and file hoster URLs straight to
 **Detailed Description** [REQUIRED]
 <!-- Plain text with line breaks for copy-paste directly into Chrome Web Store & Firefox Add-ons. -->
 ```text
-Send magnet links, .torrent files, info-hashes, and supported file hoster URLs straight from your browser to your self-hosted Debrid Hub server—all in a couple of clicks.
+Simplify your Debrid downloads.
 
 Stop juggling bulky desktop download managers, separate torrent bridges, and manual file extraction. Debrid Hub connects to your personal Debrid service inside a single ultra-lightweight Docker container (<50 MB RAM) that handles magnets, torrents, hoster links, Click'n'Load containers, and automatic archive extraction in one place.
 
-Note: Requires a self-hosted Debrid Hub server running on your NAS, home server, or local machine (free, open-source Docker container available at https://github.com/progiwell/debrid-hub).
+Note: Requires the free, open-source self-hosted Debrid Hub server running on your NAS, home server, or local machine (available on Docker Hub at https://hub.docker.com/r/progiwell/debrid-hub, Unraid Community Applications, or GitHub at https://github.com/progiwell/debrid-hub).
 
 WHY DEBRID HUB
 • One Lightweight Stack — Replaces separate hoster downloaders and Debrid torrent clients with one tiny container built for Synology NAS, Unraid, Raspberry Pi, and home servers—with built-in torrent client API compatibility for *arr automation stacks.
@@ -35,7 +35,7 @@ FEATURES
 • Multi-Server Profiles — Save and switch between multiple servers (LAN, Tailscale, or reverse proxy) with optional API key authentication.
 
 HOW TO USE
-1. Run the free open-source Debrid Hub Docker container on your NAS, home server, or local machine (setup guide at https://github.com/progiwell/debrid-hub).
+1. Run the free open-source Debrid Hub container from Docker Hub (https://hub.docker.com/r/progiwell/debrid-hub) or Unraid Community Applications on your NAS, home server, or local machine (step-by-step setup & FAQ at https://progiwell.com/tools/debrid-hub/#faq).
 2. Click the Debrid Hub toolbar icon and open Settings to enter your server URL (and optional API auth secret).
 3. Right-click any supported link, click a Click'n'Load button, or open the Add tab to paste links or drop a .torrent file.
 
@@ -50,7 +50,7 @@ PERMISSIONS
 • Alarms — Periodically refreshes the toolbar badge count and checks for newly completed downloads.
 
 SUPPORT
-Found a bug or need setup help? Visit https://github.com/progiwell/debrid-hub/issues or email support@progiwell.com.
+Found a bug or need setup help? Check the Setup & FAQ at https://progiwell.com/tools/debrid-hub/#support, open an issue at https://github.com/progiwell/debrid-hub/issues, or email support@progiwell.com.
 
 Version 0.2.0 — Initial public release with multi-server profiles, Click'n'Load capture, .torrent upload, live queue monitoring, failed-job retry, and Chrome/Firefox support.
 ```
@@ -75,12 +75,12 @@ English
 | Screenshot 4 | 1280×800 or 640×400 | ⬜ Optional | |
 | Screenshot 5 | 1280×800 or 640×400 | ⬜ Optional | |
 | Small Promo Tile [RECOMMENDED] | 440×280 PNG | ✅ Ready | `dist/store-assets/promo-small-440x280.png` |
-| Marquee Promo Tile | 1400×560 | ⬜ Optional | |
+| Marquee Promo Tile | 1400×560 PNG | ✅ Ready | `dist/store-assets/promo-marquee-1400x560.png` |
 
 ### Screenshot Notes
-- **Screenshot 1 (`screenshot-1-jobs-1280x800.png`):** Shows the **Jobs** tab with live active resolving/downloading progress, completed downloads, and browser vs. global queue filtering.
+- **Screenshot 1 (`screenshot-1-jobs-1280x800.png`):** Shows *"Simplify your Debrid downloads"* alongside the **Jobs** tab with live active resolving/downloading progress, completed downloads, and browser vs. global queue filtering.
 - **Screenshot 2 (`screenshot-2-add-1280x800.png`):** Shows the **Add** tab with multi-link paste input, optional subfolder routing, and `.torrent` drag-and-drop upload.
-- **Screenshot 3 (`screenshot-3-settings-1280x800.png`):** Shows the **Settings** tab with saved server profile configuration, connection health check, browser device label, and desktop completion notification toggle.
+- **Screenshot 3 (`screenshot-3-settings-1280x800.png`):** Shows the **Settings** tab with saved server profile configuration (`:38415`), connection health check, browser device label, and desktop completion notification toggle.
 
 ## Permissions Justification
 
