@@ -1,4 +1,4 @@
-"""Offline unit tests for AllDebridProvider and shared multi-debrid base helpers."""
+"""Offline unit tests for AllDebridProvider, TorBoxProvider, and shared base helpers."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 from app.config import Settings
 from app.debrid import (
     AllDebridProvider,
+    TorBoxProvider,
     get_debrid_provider,
     get_provider_manager_url,
 )
@@ -27,6 +28,11 @@ def test_factory_and_manager_urls() -> None:
     custom = get_debrid_provider("alldebrid", api_key="ad_key", base_url="https://custom.ad.test/v4")
     assert isinstance(custom, AllDebridProvider)
     assert custom.base_url == "https://custom.ad.test/v4"
+
+    for alias in ("torbox", "TB"):
+        p = get_debrid_provider(alias, api_key="tb_key", base_url="https://custom.torbox.test/v1/api")
+        assert isinstance(p, TorBoxProvider)
+        assert p.base_url == "https://custom.torbox.test/v1/api"
 
     assert get_provider_manager_url("alldebrid", LinkType.HOSTER) == "https://alldebrid.com/links/"
     assert get_provider_manager_url("ad", LinkType.MAGNET) == "https://alldebrid.com/magnets/"
@@ -373,3 +379,218 @@ async def test_alldebrid_add_torrent_file_success_and_error() -> None:
 
         with pytest.raises(RuntimeError, match="Invalid torrent"):
             await provider.add_torrent_file(b"d8:announce0:e", filename="bad.torrent")
+
+
+# ---------------------------------------------------------------------------
+# TorBoxProvider
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_torbox_test_account_success_and_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer tb_token"
+        assert request.url.path == "/v1/api/user/me"
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "id": 42,
+                    "email": "tb@example.com",
+                    "plan": 2,
+                    "is_subscribed": True,
+                    "premium_expires_at": "2030-05-01T00:00:00Z",
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        info = await TorBoxProvider(api_key="tb_token", client=mock_client).test_account()
+        assert info == {
+            "valid": True,
+            "provider": "torbox",
+            "username": "tb@example.com",
+            "email": "tb@example.com",
+            "type": "pro",
+            "expiration": "2030-05-01T00:00:00Z",
+        }
+
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": False, "detail": "Invalid token"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as mock_client:
+        with pytest.raises(RuntimeError, match="Invalid token"):
+            await TorBoxProvider(api_key="bad", client=mock_client).test_account()
+
+    with pytest.raises(ValueError, match="TorBox API key is required"):
+        await TorBoxProvider(api_key="").test_account()
+
+
+@pytest.mark.asyncio
+async def test_torbox_hoster_resolve_single_and_multi_file() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/api/webdl/createwebdownload":
+            form = parse_qs(request.read().decode())
+            assert form["link"] == ["https://rapidgator.net/file/123"]
+            return httpx.Response(200, json={"success": True, "data": {"webdownload_id": 55}})
+        if request.url.path == "/v1/api/webdl/mylist":
+            assert request.url.params["id"] == "55"
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "id": 55,
+                        "name": "movie.mkv",
+                        "size": 4096,
+                        "download_present": True,
+                        "download_state": "completed",
+                        "files": [],
+                    },
+                },
+            )
+        if request.url.path == "/v1/api/webdl/requestdl":
+            assert request.url.params["token"] == "tb_token"
+            assert request.url.params["web_id"] == "55"
+            return httpx.Response(200, json={"success": True, "data": "https://cdn.torbox.app/movie.mkv"})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        files = await TorBoxProvider(api_key="tb_token", client=mock_client).resolve_to_direct_files(
+            "https://rapidgator.net/file/123", poll_interval=0.001
+        )
+
+    assert files == [ResolvedFile(url="https://cdn.torbox.app/movie.mkv", filename="movie.mkv", filesize=4096)]
+
+
+@pytest.mark.asyncio
+async def test_torbox_magnet_polling_and_errors() -> None:
+    poll_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        if request.url.path == "/v1/api/torrents/createtorrent":
+            assert "multipart/form-data" in request.headers["content-type"]
+            assert b"magnet:?xt=urn:btih:tb123" in request.content
+            return httpx.Response(200, json={"success": True, "data": {"torrent_id": 67890}})
+        if request.url.path == "/v1/api/torrents/mylist":
+            poll_count += 1
+            if poll_count == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": [
+                            {
+                                "id": 67890,
+                                "name": "Linux.ISO",
+                                "progress": 0.45,
+                                "download_speed": 1048576,
+                                "seeds": 15,
+                                "download_present": False,
+                                "download_state": "downloading",
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "id": 67890,
+                        "name": "Linux.ISO",
+                        "progress": 1.0,
+                        "download_present": True,
+                        "download_state": "completed",
+                        "files": [
+                            {"id": 0, "short_name": "linux.iso", "size": 1000},
+                            {"id": 1, "name": "linux.sha256", "size": 64},
+                        ],
+                    },
+                },
+            )
+        if request.url.path == "/v1/api/torrents/requestdl":
+            assert request.url.params["token"] == "tb_token"
+            assert request.url.params["torrent_id"] == "67890"
+            fid = request.url.params["file_id"]
+            return httpx.Response(200, json={"success": True, "data": f"https://cdn.torbox.app/dl/{fid}"})
+        return httpx.Response(404)
+
+    updates: list[CloudProgress] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+        files = await TorBoxProvider(api_key="tb_token", client=mock_client).resolve_to_direct_files(
+            "magnet:?xt=urn:btih:tb123", poll_interval=0.001, on_progress=updates.append
+        )
+
+    assert poll_count == 2
+    assert files == [
+        ResolvedFile(url="https://cdn.torbox.app/dl/0", filename="linux.iso", filesize=1000),
+        ResolvedFile(url="https://cdn.torbox.app/dl/1", filename="linux.sha256", filesize=64),
+    ]
+    assert updates[0].status == "downloading"
+    assert updates[0].progress == 45.0
+    assert updates[0].speed_display == "1 MB/s"
+    assert updates[0].seeders == 15
+    assert updates[0].debrid_url == "https://torbox.app/dashboard"
+    assert updates[1].status == "downloaded"
+    assert updates[1].progress == 100.0
+
+
+@pytest.mark.asyncio
+async def test_torbox_terminal_error_timeout_mismatch_and_torrent_file() -> None:
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/api/torrents/createtorrent":
+            return httpx.Response(200, json={"success": True, "data": {"torrent_id": 10}})
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"id": 10, "download_present": False, "download_state": "error"},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as mock_client:
+        with pytest.raises(RuntimeError, match="failed with status: error"):
+            await TorBoxProvider(api_key="tb_token", client=mock_client).resolve_to_direct_files(
+                "magnet:?xt=urn:btih:err", poll_interval=0.001
+            )
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/api/torrents/createtorrent":
+            return httpx.Response(200, json={"success": True, "data": {"torrent_id": 11}})
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"id": 11, "download_present": False, "download_state": "queued", "progress": 0},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout_handler)) as mock_client:
+        with pytest.raises(TimeoutError, match="did not finish downloading within timeout"):
+            await TorBoxProvider(api_key="tb_token", client=mock_client).resolve_to_direct_files(
+                "magnet:?xt=urn:btih:timeout", poll_interval=0.001, max_attempts=2
+            )
+
+    def mismatch_and_file_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/api/torrents/mylist":
+            return httpx.Response(
+                200,
+                json={"success": True, "data": [{"id": 999, "download_present": True}]},
+            )
+        if request.url.path == "/v1/api/torrents/createtorrent":
+            assert "multipart/form-data" in request.headers["content-type"]
+            assert b"sample.torrent" in request.content
+            assert b"d8:announce" in request.content
+            return httpx.Response(200, json={"success": True, "data": {"torrent_id": 321}})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(mismatch_and_file_handler)) as mock_client:
+        provider = TorBoxProvider(api_key="tb_token", client=mock_client)
+        with pytest.raises(RuntimeError, match="Item 777 not found"):
+            await provider.get_item_status("torrent", 777)
+
+        res = await provider.add_torrent_file(b"d8:announce0:e", filename="sample.torrent")
+        assert res["torrent_id"] == 321
