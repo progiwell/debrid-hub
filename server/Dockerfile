@@ -5,6 +5,7 @@ WORKDIR /src
 COPY package.json package-lock.json tsconfig.json ./
 COPY scripts/ ./scripts/
 COPY extension/src/types.ts ./extension/src/types.ts
+COPY extension/src/version_compat.ts ./extension/src/version_compat.ts
 COPY server/app/static/src/ ./server/app/static/src/
 COPY server/app/templates/settings.html ./server/app/templates/settings.html
 
