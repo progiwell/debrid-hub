@@ -7,15 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- Automated CI security & static analysis gate (`.github/workflows/security.yml` with Gitleaks, Ruff, Bandit, `pip-audit`, extension manifest audit, and Trivy container scanning) and application security test suites (`server/tests/test_security.py`, `extension/tests/test_security_xss.js`).
-- `main` → `prod` release promotion workflow separating `:edge` (`main`) and `:latest`/semver (`prod` & `v*.*.*` tags) GHCR container images.
-- Versioned Chrome (`.zip`) and Firefox (`.xpi`) extension release packaging workflow (`.github/workflows/release.yml`) with `SHA256SUMS.txt`.
-- Grouped Dependabot configuration (`.github/dependabot.yml`), Node 24-compatible GitHub Actions upgrades, and dual-reviewer PR coverage (`GEMINI_API_KEY` + `GROQ_API_KEY`).
+## [0.3.0] - 2026-12-15
 
-### Security
-- Pre-extraction Zip/RAR4/RAR5 path-traversal & symlink checks, post-extraction symlink containment, `aria2c`/`unrar`/`7z` CLI flag delimiters, constant-time API key comparison, `/api/v2/*` route authentication coverage, and XSS escaping hardening.
-- Alpine base package upgrades and removal of build-only `setuptools`/`wheel` packages from the runtime Docker image.
+### Added
+- **More Debrid Providers**: Added support for **AllDebrid**, **TorBox**, **Debrid-Link**, and **Premiumize** alongside Real-Debrid.
+- **Extension & Queue Improvements**: Added one-click **Retry** for failed jobs, live cloud-caching progress, direct Debrid status links, adaptive timeouts for larger torrents, and non-blocking extension/server version-mismatch notices.
+- **Easier Setup & Mobile Install**: Added PWA Add-to-Home-Screen support, direct server setup links in Extension Settings, and a browser-aware dismissible extension banner in the Web Dashboard.
+
+### Fixed & Changed
+- **Download & Extraction**: Weighted multi-file download progress by byte size and hardened `.zip` / `.7z` temporary file cleanup.
+- **Container Permissions**: Added non-root privilege dropping via `su-exec` (`PUID` / `PGID` / `UMASK`) while maintaining full backwards compatibility with `v0.2.0` extensions and `/config` files.
+- **CI, Security & Packaging**: Added automated security scanning, Tier 1A/Tier 2/Playwright/Marionette E2E suites, Docker Hub mirroring, and reproducible Firefox AMO source packaging.
 
 ## [0.2.0] - 2026-11-24
 
