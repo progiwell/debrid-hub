@@ -42,11 +42,13 @@ def setup_function() -> None:
 
 
 def test_health_check() -> None:
+    from app import __version__
+
     response = client.get("/health")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
-    assert data["version"] == "0.2.0"
+    assert data["version"] == __version__
     assert "commit" in data
 
 
