@@ -147,7 +147,10 @@ class TestExtensionBuild(unittest.TestCase):
         fence_start = section.index("```text\n") + len("```text\n")
         fence_end = section.index("\n```", fence_start)
         detailed_body = section[fence_start:fence_end]
-        self.assertTrue(detailed_body.startswith("Simplify your Debrid downloads.\n"))
+        self.assertTrue(
+            detailed_body.startswith("Fast, automated downloads straight to your home server or NAS.\n")
+        )
+        self.assertIn("not affiliated with", detailed_body)
         self.assertNotIn(
             "straight from your browser to your self-hosted Debrid Hub server—all in a couple of clicks",
             detailed_body,
