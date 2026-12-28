@@ -5,6 +5,8 @@ Manifest V3 browser extension for Chrome, Brave, Edge, and Firefox that sends fi
 > **New to debrid?** Debrid Hub requires **(1)** an account with a supported cloud download ("debrid") service (**Real-Debrid**, **AllDebrid**, **TorBox**, **Premiumize**, or **Debrid-Link**) and **(2)** the free, open-source Debrid Hub Docker server running on your NAS or home server.
 >
 > **Disclaimer:** Debrid Hub is an independent, open-source project and is not affiliated with, endorsed by, or sponsored by Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link.
+>
+> **Latest Release (`v0.3.0`):** Added support for AllDebrid, TorBox, Debrid-Link, and Premiumize, live cloud-caching progress, failed-job retry, and non-blocking version-mismatch notices.
 
 ---
 

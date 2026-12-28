@@ -4,6 +4,8 @@ A lightweight, self-hosted download manager (**< 50 MB RAM**) for **debrid** (cl
 
 **What is a debrid service?** A paid cloud service (such as **Real-Debrid**, **AllDebrid**, **TorBox**, **Premiumize**, or **Debrid-Link**) that fetches files from slow file-hosting sites or torrents on fast servers for you, giving you direct high-speed download links. Debrid Hub requires your own account with a supported provider and saves files straight to your NAS or home server.
 
+**Latest Release (`v0.3.0`):** Added support for AllDebrid, TorBox, Debrid-Link, and Premiumize, live cloud-caching progress, and non-blocking extension/server version-mismatch notices.
+
 - **Website & Guide:** https://progiwell.com/tools/debrid-hub/
 - **Release Status:** https://progiwell.com/status/
 - **Chrome Extension:** https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb
