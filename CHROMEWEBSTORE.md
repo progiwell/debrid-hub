@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Debrid Hub
 
-> Last Updated: 2026-12-13
+> Last Updated: 2026-12-28
 
 ## Store Listing
 
@@ -10,56 +10,68 @@ Debrid Hub
 
 **Short Description** [REQUIRED]
 <!-- Max 132 characters. Shown in search results and tiles. Be specific about function. -->
-Send magnet links, .torrent files, info-hashes, and file hoster URLs straight to your self-hosted Debrid Hub server.
+Send file links and torrents from your browser to your self-hosted home server—track progress and auto-extract archives.
 
 **Detailed Description** [REQUIRED]
 <!-- Plain text with line breaks for copy-paste directly into Chrome Web Store & Firefox Add-ons. -->
 ```text
-Simplify your Debrid downloads.
+Fast, automated downloads straight to your home server or NAS.
 
-Stop juggling bulky desktop download managers, separate torrent bridges, and manual file extraction. Debrid Hub connects to your personal Debrid service inside a single ultra-lightweight Docker container (<50 MB RAM) that handles magnets, torrents, hoster links, Click'n'Load containers, and automatic archive extraction in one place.
+Debrid Hub sends file links and torrents from your browser to your own home server, fetches them through a cloud download ("debrid") service at full speed, and automatically unpacks archives when they finish—without bulky desktop download managers.
 
-Note: Requires the free, open-source self-hosted Debrid Hub server running on your NAS, home server, or local machine (available on Docker Hub at https://hub.docker.com/r/progiwell/debrid-hub, Unraid Community Applications, or GitHub at https://github.com/progiwell/debrid-hub).
+WHAT IS A DEBRID SERVICE?
+A debrid service (such as Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link) is a paid cloud service that downloads files from slow file-hosting sites or torrents on fast servers for you, giving you direct high-speed download links with no wait timers or browser clutter. Debrid Hub connects your browser directly to your own server so files save straight to your folders.
+
+BEFORE YOU INSTALL (WHAT YOU NEED)
+1. An account with a supported debrid provider (Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link).
+2. The free, open-source Debrid Hub server running in Docker (<50 MB RAM) on your NAS, home server, Raspberry Pi, or local computer:
+   • Docker Hub: https://hub.docker.com/r/progiwell/debrid-hub
+   • Unraid Community Applications
+   • GitHub: https://github.com/progiwell/debrid-hub
+
+If you don't have a debrid account or self-hosted server yet, this extension won't download files on its own.
 
 WHY DEBRID HUB
-• One Lightweight Stack — Replaces separate hoster downloaders and Debrid torrent clients with one tiny container built for Synology NAS, Unraid, Raspberry Pi, and home servers—with built-in torrent client API compatibility for *arr automation stacks.
-• Minimal Clicks — Send links straight to your server without copying URLs, pasting into web portals, or running a heavy desktop app.
-• Full-Speed Automated Downloads — Resolves links through your personal Debrid account, downloads directly to your server folders, and automatically unpacks split RAR archives.
+• One Tiny Container — Replaces separate desktop downloaders and torrent apps with one lightweight Docker container built for Synology NAS, Unraid, Raspberry Pi, and home servers (with built-in API support for Sonarr/Radarr automation).
+• Fewer Clicks — Right-click a link in your browser instead of copying URLs into web dashboards.
+• Fully Automated — Resolves links through your debrid account, saves files straight to your server folders, and automatically extracts .rar, .zip, and .7z archives.
 
 FEATURES
-• Right-Click Capture — Send magnet links, info-hashes, selected text, or hoster links to your server from any page's context menu.
-• One-Click Page Detection — Recognizes supported file hoster pages you open and displays a quick-send button in the popup.
-• Click'n'Load Support — Captures Click'n'Load links directly in your browser so you never need a separate desktop helper running in the background.
-• Batch Links & .Torrent Upload — Paste multiple URLs at once, route downloads to custom subfolders, or drag and drop local .torrent files.
-• Live Queue & Completion Alerts — Track resolving, downloading, and extraction progress in real time for both your browser links and automated *arr server jobs, retry failed jobs, and get optional desktop notifications when files finish saving.
-• Multi-Server Profiles — Save and switch between multiple servers (LAN, Tailscale, or reverse proxy) with optional API key authentication.
+• Right-Click Capture — Send file hoster links, magnet links, selected text, or info-hashes from any page's context menu.
+• One-Click Page Detection — Spots supported file-hoster pages you visit and shows a quick-send button in the popup.
+• Click'n'Load Support — Captures Click'n'Load download buttons directly in the browser with no desktop helper app needed.
+• Batch Links & .Torrent Upload — Paste multiple URLs at once, pick a destination subfolder, or drag and drop local .torrent files.
+• Live Queue & Alerts — Watch resolving, cloud-caching, downloading, and extraction progress in real time, retry failed jobs in one click, and get optional desktop notifications when files finish.
+• Multi-Server Profiles — Save and switch between servers (LAN, Tailscale, or reverse proxy) with optional API key protection.
 
 HOW TO USE
-1. Run the free open-source Debrid Hub container from Docker Hub (https://hub.docker.com/r/progiwell/debrid-hub) or Unraid Community Applications on your NAS, home server, or local machine (step-by-step setup & FAQ at https://progiwell.com/tools/debrid-hub/#faq).
-2. Click the Debrid Hub toolbar icon and open Settings to enter your server URL (and optional API auth secret).
+1. Run the Debrid Hub Docker container on your NAS, home server, or computer (setup guide & FAQ: https://progiwell.com/tools/debrid-hub/#faq).
+2. Click the Debrid Hub toolbar icon → Settings → enter your server URL (and optional API key).
 3. Right-click any supported link, click a Click'n'Load button, or open the Add tab to paste links or drop a .torrent file.
 
 PRIVACY
-Debrid Hub never collects personal data, browsing history, or usage analytics. Your server address, optional API key, browser label, and notification preferences stay stored locally in your browser and are sent only to the Debrid Hub server you configure.
+Debrid Hub never collects personal data, browsing history, or usage analytics. Your server address, optional API key, browser label, and preferences stay local in your browser and are sent only to the Debrid Hub server you configure.
 
 PERMISSIONS
-• Access data on websites you visit — Needed only to capture Click'n'Load form submissions on pages you interact with and to connect to the self-hosted server URL you configure.
-• Context menus — Adds the "Download with Debrid Hub" option when you right-click links, selections, or supported file pages.
-• Notifications — Displays optional desktop alerts when downloads queue or complete.
-• Storage — Saves your server profiles, browser identifier, and notification preferences locally in your browser.
-• Alarms — Periodically refreshes the toolbar badge count and checks for newly completed downloads.
+• Access data on websites you visit — Used only to capture Click'n'Load buttons you click and connect to the server URL you configure.
+• Context menus — Adds "Download with Debrid Hub" when right-clicking links, selections, or supported file pages.
+• Notifications — Shows optional desktop alerts when downloads queue or finish.
+• Storage — Saves your server profiles, browser ID, and preferences locally.
+• Alarms — Periodically updates the toolbar badge count and checks for completed downloads.
 
 SUPPORT
-Found a bug or need setup help? Check the Setup & FAQ at https://progiwell.com/tools/debrid-hub/#support, open an issue at https://github.com/progiwell/debrid-hub/issues, or email support@progiwell.com.
+Need setup help or found a bug? Visit https://progiwell.com/tools/debrid-hub/#support, open an issue at https://github.com/progiwell/debrid-hub/issues, or email support@progiwell.com.
 
-Version 0.2.0 — Initial public release with multi-server profiles, Click'n'Load capture, .torrent upload, live queue monitoring, failed-job retry, and Chrome/Firefox support.
+Disclaimer: Debrid Hub is an independent, open-source project and is not affiliated with, endorsed by, or sponsored by Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link. All trademarks belong to their respective owners.
+
+Version 0.3.0 — Added AllDebrid, TorBox, Debrid-Link, and Premiumize support, live cloud-caching progress, failed-job retry, non-blocking version-mismatch notices, and server setup links.
 ```
 
 **Category** [REQUIRED]
 Productivity
 
 **Single Purpose** [REQUIRED]
-Send magnet links, .torrent files, and supported file hoster URLs to your self-hosted Debrid Hub server and monitor download progress.
+Send file links, magnet links, and .torrent files from your browser to your self-hosted Debrid Hub server and monitor download progress.
 
 **Primary Language** [REQUIRED]
 English
@@ -139,7 +151,8 @@ https://progiwell.com/privacy/#debrid-hub
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 0.2.0 | 2026-12-04 | Initial Chrome Web Store & Firefox Add-ons submission package with 16/48/128 icons, promo tile, and screenshots | Draft |
+| 0.2.0 | 2026-12-04 | Initial Chrome Web Store & Firefox Add-ons submission package with 16/48/128 icons, promo tile, and screenshots | Published |
+| 0.3.0 | 2026-12-15 | Added AllDebrid, TorBox, Debrid-Link, and Premiumize support, live cloud-caching progress, version-mismatch notices, and updated plain-English store listing | Draft (CWS) / Live (AMO) |
 
 ## Review Notes
 

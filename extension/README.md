@@ -1,6 +1,10 @@
 # 🧩 Debrid Hub — Browser Extension (`extension/`)
 
-Manifest V3 browser extension for Chrome, Brave, Edge, and Firefox that unifies torrent magnets, `.torrent` uploads, info-hashes, premium file hoster links (`1fichier`, `rapidgator`, `mega`, etc.), and `Click'n'Load` (`127.0.0.1:9666`) into a single right-click action targeting your **Debrid Hub** server over LAN, Tailscale, or localhost.
+Manifest V3 browser extension for Chrome, Brave, Edge, and Firefox that sends file hoster links, magnet links, `.torrent` uploads, info-hashes, and `Click'n'Load` (`127.0.0.1:9666`) buttons straight to your self-hosted **Debrid Hub** server over LAN, Tailscale, or localhost.
+
+> **New to debrid?** Debrid Hub requires **(1)** an account with a supported cloud download ("debrid") service (**Real-Debrid**, **AllDebrid**, **TorBox**, **Premiumize**, or **Debrid-Link**) and **(2)** the free, open-source Debrid Hub Docker server running on your NAS or home server.
+>
+> **Disclaimer:** Debrid Hub is an independent, open-source project and is not affiliated with, endorsed by, or sponsored by Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link.
 
 ---
 
@@ -70,7 +74,7 @@ During local development, run `npm run watch` to rebuild TypeScript bundles auto
    - **Server Endpoint URL**: The address of your Debrid Hub server:
      - Tailscale: `http://100.x.y.z:38415` or `http://your-server.tailscale.net:38415`
      - Local Area Network (LAN): `http://192.168.1.100:38415` or `http://server.local:38415`
-   - **Server Auth Secret** *(Optional)*: Secret token if `API_AUTH_KEY` protection is enabled on your server container. *(Note: Real-Debrid API credentials and storage destinations are managed centrally via **`🌐 Open Server Dashboard`** at `/settings`)*.
+   - **Server Auth Secret** *(Optional)*: Secret token if `API_AUTH_KEY` protection is enabled on your server container. *(Note: Debrid provider API credentials and storage destinations are managed centrally via **`🌐 Open Server Dashboard`** at `/settings`)*.
    - **Browser / Device Name**: Auto-detected label (e.g., `Chrome • macOS`) that you can customize (e.g., `Mac Studio`) to identify downloads on the Server Dashboard.
    - **Desktop notification on completion**: Checkbox to toggle native notifications when downloads or extractions complete (enabled by default).
 4. Click **Test Connection** to verify that your server daemon is online.

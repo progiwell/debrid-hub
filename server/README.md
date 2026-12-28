@@ -1,6 +1,6 @@
 # Debrid Hub — Server Backend (`server/`)
 
-Lean, lightweight Real-Debrid server downloader daemon designed for any standard Docker runtime, Linux host, or home server.
+Lean, lightweight self-hosted downloader daemon for **debrid** (cloud download) services (Real-Debrid, AllDebrid, TorBox, Debrid-Link, and Premiumize), designed for any standard Docker runtime, Linux host, or home server.
 
 - **Memory Target**: `<50MB` RAM typical usage (256MB safety cap for large extractions).
 - **Core Stack**: Python 3.11 Alpine + FastAPI + Aria2c (16 parallel chunk connections) + Unrar auto-extraction.
@@ -56,7 +56,7 @@ UMASK=002
 
 ### Web UI vs. Headless Deployments
 
-- **Standard Setup (Recommended)**: Once the container starts, open `http://<server-ip>:38415/settings` in your browser. Enter your Real-Debrid API key and adjust settings (Download Threads, Auto-Extract). Settings are saved permanently to `/config/settings.json` and persist across all container updates.
+- **Standard Setup (Recommended)**: Once the container starts, open `http://<server-ip>:38415/settings` in your browser. Enter your Debrid provider API key and adjust settings (Download Threads, Auto-Extract). Settings are saved permanently to `/config/settings.json` and persist across all container updates.
 - **Headless / Automated Deployments**: If you are automating deployments via Ansible, CI/CD, or Kubernetes and do not want to use the Web UI, you can uncomment the optional variables in the bottom section of `.env` (`RD_API_KEY`, `ARIA2C_MAX_CONNECTIONS`, etc.) to boot the container fully configured from scratch. See [Advanced & Headless Deployments](#7-advanced--headless-deployments) below.
 
 ### Primary Environment Variable Reference

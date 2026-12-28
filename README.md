@@ -2,7 +2,11 @@
 
 [![Donate on Ko-fi](https://img.shields.io/badge/Donate-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/progiwell) [![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Install-4285F4?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb) [![Firefox Add-ons](https://img.shields.io/badge/Firefox%20Add--ons-Install-FF7139?logo=firefox&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/)
 
-A unified, lightweight Real-Debrid hub replacing fragmented legacy tools (JDownloader 2 + RDT-Client + multiple browser extensions). Torrent files, Magnet links, Info-Hashes, and File Hoster URLs go into **Debrid Hub**, get resolved via your Debrid service, and come back to be downloaded (`aria2c`), extracted (`unrar`), and organized directly on your Debrid Hub server:
+A unified, lightweight self-hosted download manager for **debrid** (cloud download) services, replacing fragmented legacy tools (JDownloader 2 + RDT-Client + multiple browser extensions). File hoster links, magnet links, `.torrent` files, and info-hashes go into **Debrid Hub**, get fetched at full speed through your debrid account, and download (`aria2c`) and auto-extract (`unrar`/`7z`) directly to your NAS, home server, or local machine.
+
+> **New to debrid?** A debrid service (such as **Real-Debrid**, **AllDebrid**, **TorBox**, **Premiumize**, or **Debrid-Link**) is a paid cloud service that downloads files from slow file-hosting sites or torrents on fast servers for you, providing direct high-speed links with no wait timers or browser clutter. Debrid Hub connects your browser directly to your own server so files save straight to your folders.
+
+> **Disclaimer:** Debrid Hub is an independent, open-source project and is **not** affiliated with, endorsed by, or sponsored by Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link. All trademarks belong to their respective owners.
 1. **`server/`**: A lean Alpine Docker daemon (`<50MB` RAM) running Python FastAPI + `aria2c` + `unrar` for high-speed multi-connection downloads and automatic archive extraction directly to local or shared storage.
 2. **`extension/`**: A Manifest V3 Chrome/Firefox extension ([Chrome Web Store](https://chromewebstore.google.com/detail/debrid-hub/inoccpgkalhllpbglbbjdkdbffmgohhb) • [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/debrid-hub/)) providing a 1-click context menu ("Download with Debrid Hub"), magnet/hoster auto-detection, active tab file page detection, and Click'n'Load (`127.0.0.1:9666`) interception over LAN/Tailscale.
 
@@ -84,7 +88,7 @@ PYTHONPATH=server venv/bin/pytest server/tests/ -x
 cp .env.template .env
 # Edit .env with your host mount paths (default port: 38415, default download path: /data/downloads)
 docker compose -f server/docker-compose.yml up -d
-# Open http://<server-ip>:38415/settings in your browser to configure your Real-Debrid API token
+# Open http://<server-ip>:38415/settings in your browser to configure your Debrid provider API token
 ```
 
 Following the [TRaSH Guides](https://trash-guides.info/File-and-Folder-Structure/How-to-set-up/Docker/) directory standard, the default download path is `/data/downloads`, enabling instant atomic moves/hardlinks into media managers (Sonarr, Radarr, Plex).
@@ -108,7 +112,7 @@ Debrid Hub separates active integration (`main`) from stable production releases
 | Channel / Tag | Source | Intended Use |
 | :--- | :--- | :--- |
 | `ghcr.io/progiwell/debrid-hub:latest` | `prod` branch & `v*.*.*` releases | Stable production deployments (default in `docker-compose.yml`). |
-| `ghcr.io/progiwell/debrid-hub:0.2` / `:v0.2.0` | `v*.*.*` git tags | Version-pinned deployments (`major.minor` or exact `vX.Y.Z` patch). |
+| `ghcr.io/progiwell/debrid-hub:0.3` / `:v0.3.0` | `v*.*.*` git tags | Version-pinned deployments (`major.minor` or exact `vX.Y.Z` patch). |
 | `ghcr.io/progiwell/debrid-hub:edge` | `main` branch | Staging / early testing builds before promotion to `prod`. |
 | `ghcr.io/progiwell/debrid-hub:sha-<commit>` | Any `main`/`prod`/tag build | Immutable commit-pinned rollbacks. |
 

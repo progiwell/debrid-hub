@@ -1,6 +1,8 @@
 # Debrid Hub
 
-A lightweight, self-hosted Debrid download manager (**< 50 MB RAM**) built on Alpine Linux with FastAPI, `aria2c` multi-connection chunking, automatic archive extraction (`.rar`, `.zip`, `.7z`), persistent SQLite queue recovery, and a built-in Web Dashboard + Chrome/Firefox browser extension.
+A lightweight, self-hosted download manager (**< 50 MB RAM**) for **debrid** (cloud download) services—built on Alpine Linux with FastAPI, `aria2c` multi-connection downloads, automatic archive extraction (`.rar`, `.zip`, `.7z`), persistent SQLite queue recovery, and a built-in Web Dashboard + Chrome/Firefox browser extension.
+
+**What is a debrid service?** A paid cloud service (such as **Real-Debrid**, **AllDebrid**, **TorBox**, **Premiumize**, or **Debrid-Link**) that fetches files from slow file-hosting sites or torrents on fast servers for you, giving you direct high-speed download links. Debrid Hub requires your own account with a supported provider and saves files straight to your NAS or home server.
 
 - **Website & Guide:** https://progiwell.com/tools/debrid-hub/
 - **Release Status:** https://progiwell.com/status/
@@ -49,4 +51,6 @@ Open `http://<your-nas-ip>:38415` to access the Web Dashboard and configure sett
 
 ## Legal & License
 
-Open-source under **GPL-3.0** ([LICENSE](https://github.com/progiwell/debrid-hub/blob/main/LICENSE)). Debrid Hub is a general-purpose, client-side API interface and self-hosted download manager for lawful personal and self-hosted file transfers; users are solely responsible for all URLs, credentials, and files processed.
+Open-source under **GPL-3.0** ([LICENSE](https://github.com/progiwell/debrid-hub/blob/main/LICENSE)). Debrid Hub is an independent, open-source project and is **not** affiliated with, endorsed by, or sponsored by Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link. All trademarks belong to their respective owners.
+
+Debrid Hub is a general-purpose, client-side API interface and self-hosted download manager for lawful personal and self-hosted file transfers; users are solely responsible for all URLs, credentials, and files processed.
