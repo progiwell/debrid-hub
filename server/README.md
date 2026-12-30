@@ -1,6 +1,12 @@
 # Debrid Hub — Server Backend (`server/`)
 
-Lean, lightweight Real-Debrid server downloader daemon designed for any standard Docker runtime, Linux host, or home server.
+Lean, lightweight self-hosted downloader daemon for **debrid** (cloud download) services (Real-Debrid, AllDebrid, TorBox, Debrid-Link, and Premiumize), designed for any standard Docker runtime, Linux host, or home server.
+
+> **New to debrid?** A debrid service is a paid cloud service that downloads files from slow file-hosting sites or torrents on fast servers for you, giving you direct high-speed links. Debrid Hub requires your own account with a supported provider and saves files straight to your NAS or home server.
+>
+> **Disclaimer:** Debrid Hub is an independent, open-source project and is **not** affiliated with, endorsed by, or sponsored by Real-Debrid, AllDebrid, TorBox, Premiumize, or Debrid-Link. All trademarks belong to their respective owners.
+
+> **Latest Release (`v0.3.0`):** Added support for AllDebrid, TorBox, Debrid-Link, and Premiumize, live cloud-caching progress, and non-blocking extension/server version-mismatch notices.
 
 - **Memory Target**: `<50MB` RAM typical usage (256MB safety cap for large extractions).
 - **Core Stack**: Python 3.11 Alpine + FastAPI + Aria2c (16 parallel chunk connections) + Unrar auto-extraction.
@@ -11,7 +17,12 @@ Lean, lightweight Real-Debrid server downloader daemon designed for any standard
 
 - Docker Engine and Docker Compose.
 - A host download directory (e.g., `/data/downloads`).
-- Real-Debrid API token from [real-debrid.com/apitoken](https://real-debrid.com/apitoken).
+- An API token from any supported Debrid provider:
+  - **Real-Debrid** (`realdebrid`, default): [real-debrid.com/apitoken](https://real-debrid.com/apitoken)
+  - **AllDebrid** (`alldebrid`): [alldebrid.com/apikeys](https://alldebrid.com/apikeys)
+  - **TorBox** (`torbox`): [torbox.app/settings](https://torbox.app/settings)
+  - **Debrid-Link** (`debridlink`): [debrid-link.com/webapp/apikey](https://debrid-link.com/webapp/apikey)
+  - **Premiumize** (`premiumize`): [premiumize.me/account](https://www.premiumize.me/account)
 
 ---
 
@@ -51,7 +62,7 @@ UMASK=002
 
 ### Web UI vs. Headless Deployments
 
-- **Standard Setup (Recommended)**: Once the container starts, open `http://<server-ip>:38415/settings` in your browser. Enter your Real-Debrid API key and adjust settings (Download Threads, Auto-Extract). Settings are saved permanently to `/config/settings.json` and persist across all container updates.
+- **Standard Setup (Recommended)**: Once the container starts, open `http://<server-ip>:38415/settings` in your browser. Enter your Debrid provider API key and adjust settings (Download Threads, Auto-Extract). Settings are saved permanently to `/config/settings.json` and persist across all container updates.
 - **Headless / Automated Deployments**: If you are automating deployments via Ansible, CI/CD, or Kubernetes and do not want to use the Web UI, you can uncomment the optional variables in the bottom section of `.env` (`RD_API_KEY`, `ARIA2C_MAX_CONNECTIONS`, etc.) to boot the container fully configured from scratch. See [Advanced & Headless Deployments](#7-advanced--headless-deployments) below.
 
 ### Primary Environment Variable Reference
@@ -348,3 +359,40 @@ For automated environments (such as Kubernetes, Terraform, Ansible, or headless 
    docker compose up -d
    ```
    The service will boot ready to process downloads immediately. When changes are later made via the Web UI, they will be saved to `/config/settings.json`, overriding the initial environment defaults.
+
+---
+
+## 8. Pre-Deployment & Live Integration Verification
+
+### Tier 1A: Deterministic Container E2E (Offline / CI)
+Runs against a newly built Alpine Docker image paired with the local mock Real-Debrid server (`server/tests/integration/mock_rd.py`):
+```bash
+docker build -f server/Dockerfile -t debrid-hub:e2e .
+PYTHONPATH=server RUN_CONTAINER_E2E=1 DEBRID_HUB_TEST_IMAGE=debrid-hub:e2e pytest server/tests/integration/test_container_e2e.py -v
+```
+
+### Tier 2A: Pre-Deployment Host Smoke Checks (`deploy.sh`)
+Verify `/health`, `/api/settings`, `/api/settings/test-debrid`, runtime binaries (`aria2c`, `unrar`, `7z`), and writable `/downloads` + `/config` mounts:
+```bash
+./deploy.sh --test       # Deploy/upgrade and run Tier 2A smoke checks
+./deploy.sh --test-only  # Run Tier 2A smoke checks against the already-running stack
+```
+
+### Tier 2B: IP-Safe Live Real-Debrid Smoke Suite (Home / NAS Only)
+> **IP-Safety Policy:** Real-Debrid blocks simultaneous multi-IP usage and datacenter runners. Tier 2B tests **never** run in GitHub Actions and refuse to execute when `CI` or `GITHUB_ACTIONS` is set. Run them only from your home/NAS egress IP:
+
+```bash
+# Run Tier 2A + Tier 2B live checks against the local stack (cleans up test RD torrents in finally):
+RUN_LIVE_TESTS=1 \
+RD_API_KEY="your_real_debrid_token" \
+TEST_TORRENT_PATH="/path/to/tiny-legal.torrent" \
+PYTHONPATH=server venv/bin/pytest server/tests/integration/test_live_rd.py -v
+
+# Optional extra environment variables:
+#   DEBRID_HUB_URL="http://127.0.0.1:38415"   API_AUTH_KEY="your_auth_key"
+#   NAS_DOWNLOAD_PATH="/data/downloads"       NAS_CONFIG_PATH="./config"
+#   TEST_MAGNET_URI="magnet:?xt=urn:btih:..." TEST_HOSTER_URL="https://..."
+#   TEST_ARCHIVE_URL="https://..."
+# Or invoke together with deployment:
+#   RD_API_KEY="..." TEST_TORRENT_PATH="..." ./deploy.sh --test-only --live
+```

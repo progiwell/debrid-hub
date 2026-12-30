@@ -95,3 +95,61 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Sync Docker Hub description
+        if: github.event_name != 'pull_request' && steps.dockerhub.outputs.enabled == 'true'
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          SHORT_DESCRIPTION: Lightweight self-hosted Debrid download manager (<50 MB RAM) with aria2c, auto-extract & web UI.
+        run: |
+          set -euo pipefail
+          auth_resp="$(mktemp)"
+          patch_resp="$(mktemp)"
+          trap 'rm -f "${auth_resp}" "${patch_resp}"' EXIT
+
+          repo="${IMAGE_NAME,,}"
+
+          auth_status="$(jq -n \
+            --arg identifier "${DOCKERHUB_USERNAME}" \
+            --arg secret "${DOCKERHUB_TOKEN}" \
+            '{identifier: $identifier, secret: $secret}' \
+            | curl -sS -o "${auth_resp}" -w '%{http_code}' \
+              -X POST "https://hub.docker.com/v2/auth/token" \
+              -H "Content-Type: application/json" \
+              --data-binary @-)"
+
+          if [ "${auth_status}" -lt 200 ] || [ "${auth_status}" -ge 300 ]; then
+            echo "Docker Hub authentication failed with HTTP ${auth_status}" >&2
+            exit 1
+          fi
+
+          token="$(jq -r '.access_token // empty' "${auth_resp}")"
+          if [ -z "${token}" ]; then
+            echo "Docker Hub authentication response missing access_token" >&2
+            exit 1
+          fi
+          echo "::add-mask::${token}"
+
+          patch_status="$(jq -n \
+            --arg description "${SHORT_DESCRIPTION}" \
+            --rawfile full_description server/DOCKERHUB.md \
+            '{description: $description, full_description: $full_description}' \
+            | curl -sS -o "${patch_resp}" -w '%{http_code}' \
+              -X PATCH "https://hub.docker.com/v2/repositories/${repo}/" \
+              -H "Authorization: Bearer ${token}" \
+              -H "Content-Type: application/json" \
+              --data-binary @-)"
+
+          if [ "${patch_status}" -lt 200 ] || [ "${patch_status}" -ge 300 ]; then
+            echo "Docker Hub description update failed with HTTP ${patch_status}" >&2
+            cat "${patch_resp}" >&2
+            if [ "${patch_status}" -eq 401 ] || [ "${patch_status}" -eq 403 ]; then
+              echo "Hint: Verify DOCKERHUB_TOKEN is a Read, Write, Delete PAT with admin permission for ${repo}." >&2
+            fi
+            exit 1
+          fi
+
+          echo "Synced Docker Hub description and overview for ${repo}"

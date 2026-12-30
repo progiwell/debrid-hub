@@ -135,6 +135,19 @@ def test_tool_property_detection() -> None:
         assert ext_fallback.tool == "unrar"
 
 
+def test_resolve_tool_selects_7z_for_zip_and_7z_when_unrar_present() -> None:
+    with patch(
+        "shutil.which",
+        side_effect=lambda binary: f"/usr/bin/{binary}" if binary in ("unrar", "7z") else None,
+    ):
+        extractor = ArchiveExtractor()
+        assert extractor.build_extract_command(Path("movie.rar"), "/out/")[0] == "unrar"
+        assert extractor.build_extract_command(Path("movie.part01.rar"), "/out/")[0] == "unrar"
+        assert extractor.build_extract_command(Path("bundle.zip"), "/out/")[0] == "7z"
+        assert extractor.build_extract_command(Path("bundle.7z"), "/out/")[0] == "7z"
+        assert ArchiveExtractor(tool="unrar").build_extract_command(Path("bundle.zip"), "/out/")[0] == "unrar"
+
+
 def test_find_related_volumes_multipart(tmp_path: Path) -> None:
     extractor = ArchiveExtractor()
     part1 = tmp_path / "game.part01.rar"

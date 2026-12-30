@@ -25,7 +25,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import StreamingResponse
 
@@ -283,6 +283,41 @@ def get_effective_rd_key(payload_key: str | None, settings: Settings) -> str:
     return settings.rd_api_key
 
 
+def get_effective_base_url(provider_name: str, settings: Settings) -> str | None:
+    """Return custom base URL override only when targeting Real-Debrid."""
+    normalized = (provider_name or "").strip().lower()
+    if normalized in ("realdebrid", "real-debrid", "rd"):
+        return settings.rd_base_url or None
+    return None
+
+
+def _compute_download_progress(
+    *,
+    completed_bytes: int,
+    current_file_bytes: int,
+    current_file_pct: float,
+    total_bytes: int,
+    completed_files: int,
+    total_files: int,
+    cap_before_done: bool = True,
+) -> float:
+    """Compute overall job download progress weighted by file size when all sizes are known."""
+    if total_files <= 0:
+        return 100.0
+    if not cap_before_done and completed_files >= total_files:
+        return 100.0
+
+    clamped_pct = min(max(current_file_pct, 0.0), 100.0)
+    if total_bytes > 0:
+        raw = ((completed_bytes + (current_file_bytes * (clamped_pct / 100.0))) / total_bytes) * 100.0
+    else:
+        raw = ((completed_files + (clamped_pct / 100.0)) / total_files) * 100.0
+
+    if cap_before_done:
+        return round(min(raw, 99.9), 1)
+    return round(min(raw, 100.0), 1)
+
+
 async def process_download_job(job_id: str, rd_api_key: str, settings: Settings) -> None:
     """Execute the end-to-end download and extraction pipeline with concurrency control."""
     store = get_job_store(settings)
@@ -311,7 +346,7 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
                 provider = get_debrid_provider(
                     provider_name=settings.debrid_provider,
                     api_key=rd_api_key,
-                    base_url=settings.rd_base_url,
+                    base_url=get_effective_base_url(settings.debrid_provider, settings),
                 )
                 job.debrid_url = provider.get_manager_url(job.link_type)
                 last_cloud_persist = 0.0
@@ -371,12 +406,36 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
                     split=settings.aria2c_split,
                 )
                 downloaded_paths: list[str] = []
+                has_all_sizes = bool(resolved_files) and all(
+                    f.filesize is not None and f.filesize > 0 for f in resolved_files
+                )
+                total_bytes = (
+                    sum(f.filesize for f in resolved_files if f.filesize is not None)
+                    if has_all_sizes
+                    else 0
+                )
+                completed_bytes = 0
                 for idx, file_item in enumerate(resolved_files):
-                    def handle_file_progress(file_pct: float, speed_str: str | None = None, current_idx: int = idx) -> None:
+                    file_bytes = file_item.filesize or 0
+
+                    def handle_file_progress(
+                        file_pct: float,
+                        speed_str: str | None = None,
+                        current_idx: int = idx,
+                        current_file_bytes: int = file_bytes,
+                        prev_completed_bytes: int = completed_bytes,
+                    ) -> None:
                         job.download_speed = speed_str
                         if job.total_files > 0:
-                            current_total = ((current_idx + (file_pct / 100.0)) / job.total_files) * 100.0
-                            job.progress_percent = round(min(current_total, 99.9), 1)
+                            job.progress_percent = _compute_download_progress(
+                                completed_bytes=prev_completed_bytes,
+                                current_file_bytes=current_file_bytes,
+                                current_file_pct=file_pct,
+                                total_bytes=total_bytes,
+                                completed_files=current_idx,
+                                total_files=job.total_files,
+                                cap_before_done=True,
+                            )
                         EVENT_BUS.publish("job_update", job.model_dump(mode="json"), job_id=job.job_id, is_progress=True)
 
                     file_path = await downloader.download(
@@ -390,10 +449,15 @@ async def process_download_job(job_id: str, rd_api_key: str, settings: Settings)
                     if actual_name not in job.filenames:
                         job.filenames.append(actual_name)
                     job.completed_files += 1
-                    job.progress_percent = (
-                        round((job.completed_files / job.total_files) * 100.0, 1)
-                        if job.total_files > 0
-                        else 100.0
+                    completed_bytes += file_bytes
+                    job.progress_percent = _compute_download_progress(
+                        completed_bytes=completed_bytes,
+                        current_file_bytes=0,
+                        current_file_pct=0.0,
+                        total_bytes=total_bytes,
+                        completed_files=job.completed_files,
+                        total_files=job.total_files,
+                        cap_before_done=job.completed_files < job.total_files,
                     )
                     store.upsert_job(job)
                     EVENT_BUS.publish("job_update", job.model_dump(mode="json"), job_id=job.job_id)
@@ -544,7 +608,7 @@ async def test_debrid_connection(
         provider = get_debrid_provider(
             provider_name=provider_name,
             api_key=api_key,
-            base_url=settings.rd_base_url,
+            base_url=get_effective_base_url(provider_name, settings),
         )
         async with provider:
             account_data = await provider.test_account()
@@ -866,6 +930,28 @@ def load_settings_template() -> str:
     """Load settings HTML template from disk."""
     template_path = TEMPLATES_DIR / "settings.html"
     return template_path.read_text(encoding="utf-8")
+
+
+@app.get("/manifest.webmanifest")
+async def serve_manifest() -> FileResponse:
+    """Serve Web App Manifest for Add-to-Home-Screen installability."""
+    return FileResponse(
+        STATIC_DIR / "manifest.webmanifest",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@app.get("/apple-touch-icon.png")
+async def serve_apple_touch_icon() -> FileResponse:
+    """Serve root Apple Touch Icon for iOS Safari home screen shortcuts."""
+    return FileResponse(STATIC_DIR / "icons" / "apple-touch-icon.png", media_type="image/png")
+
+
+@app.get("/favicon.ico")
+async def serve_favicon() -> FileResponse:
+    """Serve root favicon fallback."""
+    return FileResponse(STATIC_DIR / "icons" / "icon-192.png", media_type="image/png")
 
 
 @app.get("/", response_class=HTMLResponse)

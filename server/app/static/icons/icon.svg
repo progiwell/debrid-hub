@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="50%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <radialGradient id="top-sheen" cx="30%" cy="15%" r="70%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+    <filter id="soft-shadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#020617" flood-opacity="0.22" />
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg-grad)" />
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#top-sheen)" />
+  <g filter="url(#soft-shadow)">
+    <path
+      d="M286 78 L142 266 Q137 273 145 273 L232 273 L194 388 Q191 397 199 388 L366 218 Q371 211 363 211 L274 211 L296 84 Q298 73 286 78 Z"
+      fill="#ffffff"
+    />
+    <rect x="136" y="408" width="240" height="32" rx="16" fill="#ffffff" fill-opacity="0.96" />
+  </g>
+</svg>

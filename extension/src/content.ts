@@ -2,6 +2,26 @@
 
 import type { QueueUrlsResponse, StatusMessageType } from "./types";
 
+/** Signal extension presence only to self-hosted Debrid Hub dashboards via opt-in meta tag. */
+export function announceExtensionToDebridHub(doc: Document | undefined = typeof document !== "undefined" ? document : undefined, version?: string): boolean {
+  if (!doc || typeof doc.querySelector !== "function") return false;
+  if (!doc.querySelector('meta[name="debrid-hub-app"][content="1"]')) return false;
+
+  const resolvedVersion =
+    version ||
+    (typeof chrome !== "undefined" && typeof chrome.runtime?.getManifest === "function"
+      ? chrome.runtime.getManifest().version
+      : "installed");
+
+  if (doc.documentElement?.dataset) {
+    doc.documentElement.dataset.debridHubExtension = resolvedVersion;
+  }
+  if (typeof doc.dispatchEvent === "function" && typeof CustomEvent === "function") {
+    doc.dispatchEvent(new CustomEvent("debrid-hub-extension-ready", { detail: { version: resolvedVersion } }));
+  }
+  return true;
+}
+
 /** Display a non-intrusive in-page toast notification. */
 function showToast(message: string, type: StatusMessageType = "info"): void {
   const existing = document.getElementById("debrid-hub-toast");
@@ -230,6 +250,8 @@ export function extractCnlHrefUrls(href: string, baseHref?: string): string[] {
 }
 
 if (typeof document !== "undefined") {
+  announceExtensionToDebridHub(document);
+
   // 1. Intercept <form> submissions to 127.0.0.1:9666 (Click'n'Load standard)
   document.addEventListener(
     "submit",

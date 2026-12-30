@@ -361,6 +361,14 @@ class ArchiveExtractor:
             return "7z"
         return "unrar"
 
+    def resolve_tool(self, archive_path: Path) -> str:
+        """Select extraction binary for a specific archive format unless explicitly overridden."""
+        if self._configured_tool:
+            return self._configured_tool
+        if Path(archive_path).suffix.lower() in {".zip", ".7z"}:
+            return "7z"
+        return self.tool
+
     def parse_rar_volume_info(self, file_path: Path) -> tuple[str, str, int] | None:
         """Parse RAR volume naming into `(style, normalized_stem, sequence_index)`."""
         name = Path(file_path).name
@@ -562,7 +570,7 @@ class ArchiveExtractor:
         if dest_arg.startswith("-"):
             dest_arg = f"./{dest_arg}"
 
-        active_tool = self.tool
+        active_tool = self.resolve_tool(archive_path)
         if active_tool == "7z":
             # 7-Zip CLI: 7z x -y -o<dest_dir> -- <archive_path>
             return ["7z", "x", "-y", f"-o{dest_arg}", "--", archive_str]
@@ -584,7 +592,7 @@ class ArchiveExtractor:
         before_files = {p for p in before_entries if p.is_file() and not p.is_symlink()}
 
         dest_arg = str(destination_dir).rstrip("/") + "/"
-        active_tool = self.tool
+        active_tool = self.resolve_tool(archive_path)
         cmd = self.build_extract_command(archive_path, dest_arg)
 
         proc = await asyncio.create_subprocess_exec(
