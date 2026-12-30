@@ -31,6 +31,7 @@ import type {
   StatusMessageType,
 } from "./types";
 import { extractUrlsFromText, isDownloadablePageUrl } from "./url_parser";
+import { buildVersionMismatchNotice } from "./version_compat";
 
 const VALID_TABS: readonly PopupTab[] = ["jobs", "add", "settings"];
 
@@ -48,6 +49,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const settingsPane = document.getElementById("settingsPane") as HTMLElement | null;
   const headerEndpointSelect = document.getElementById("headerEndpointSelect") as HTMLSelectElement | null;
   const endpointStatus = document.getElementById("endpointStatus") as HTMLElement | null;
+  const versionMismatchBanner = document.getElementById("versionMismatchBanner") as HTMLElement | null;
+  const versionMismatchText = document.getElementById("versionMismatchText") as HTMLElement | null;
+  const versionMismatchLink = document.getElementById("versionMismatchLink") as HTMLAnchorElement | null;
+  const dismissVersionMismatchBtn = document.getElementById("dismissVersionMismatchBtn") as HTMLButtonElement | null;
 
   // Settings & Profile elements
   const profilesSection = document.getElementById("profilesSection") as HTMLElement | null;
@@ -665,11 +670,59 @@ document.addEventListener("DOMContentLoaded", () => {
     input?.addEventListener("input", clearStatus);
   });
 
+  function getExtensionVersion(): string {
+    try {
+      return chrome.runtime?.getManifest?.().version || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function detectPopupBrowser(): "firefox" | "chromium" {
+    try {
+      if (chrome.runtime?.getURL?.("").startsWith("moz-extension://")) return "firefox";
+    } catch {
+      // Fallback to userAgent
+    }
+    return /Firefox\//i.test(navigator.userAgent || "") ? "firefox" : "chromium";
+  }
+
+  function updateVersionMismatchBanner(serverVersion?: string): void {
+    if (!versionMismatchBanner || !versionMismatchText || !versionMismatchLink || !dismissVersionMismatchBtn) return;
+    const notice = buildVersionMismatchNotice(getExtensionVersion(), serverVersion, detectPopupBrowser());
+    if (!notice) {
+      versionMismatchBanner.classList.add("hidden");
+      return;
+    }
+    try {
+      if (window.localStorage.getItem(notice.dismissKey) === "1") {
+        versionMismatchBanner.classList.add("hidden");
+        return;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    versionMismatchText.textContent = notice.message;
+    versionMismatchLink.href = notice.url;
+    versionMismatchLink.textContent = notice.cta;
+    dismissVersionMismatchBtn.onclick = () => {
+      try {
+        window.localStorage.setItem(notice.dismissKey, "1");
+      } catch {
+        // Ignore storage errors
+      }
+      versionMismatchBanner.classList.add("hidden");
+    };
+    versionMismatchBanner.classList.remove("hidden");
+  }
+
   // Check endpoint connectivity
   async function checkEndpointHealth(endpoint: string, apiKey: string): Promise<void> {
     if (!endpointStatus) return;
     try {
       const headers: Record<string, string> = { Accept: "application/json" };
+      const extVersion = getExtensionVersion();
+      if (extVersion) headers["X-Debrid-Hub-Extension-Version"] = extVersion;
       if (apiKey) headers["X-API-Key"] = apiKey;
       const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(3000) : undefined;
       const res = await fetch(`${endpoint}/health`, { method: "GET", headers, signal });
@@ -679,6 +732,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const commitSuffix = data.commit && data.commit !== "dev" ? ` (${data.commit})` : "";
         endpointStatus.textContent = storedEndpoints.length >= 2 ? `🟢 v${ver}` : `🟢 Online (v${ver}${commitSuffix})`;
         endpointStatus.title = `Online — Daemon v${ver}${commitSuffix}`;
+        updateVersionMismatchBanner(data.version);
       } else {
         endpointStatus.textContent = `🔴 HTTP ${res.status}`;
         endpointStatus.title = `HTTP ${res.status}`;
@@ -796,6 +850,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     try {
       const headers: Record<string, string> = { Accept: "application/json" };
+      const extVersion = getExtensionVersion();
+      if (extVersion) headers["X-Debrid-Hub-Extension-Version"] = extVersion;
       if (apiKey) headers["X-API-Key"] = apiKey;
       const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5000) : undefined;
       const response = await fetch(`${endpoint}/health`, { method: "GET", headers, signal });
@@ -811,6 +867,7 @@ document.addEventListener("DOMContentLoaded", () => {
         showStatus(`🟢 Online — Daemon v${data.version || "0.2.0"}${commitSuffix}`, "success");
         if (endpointStatus) endpointStatus.textContent = `🟢 Online (v${data.version || "0.2.0"}${commitSuffix})`;
         if (cardServerStatus && endpointStatus) cardServerStatus.textContent = endpointStatus.textContent;
+        updateVersionMismatchBanner(data.version);
       } else {
         showStatus(`🟡 Daemon returned: ${JSON.stringify(data)}`, "info");
       }

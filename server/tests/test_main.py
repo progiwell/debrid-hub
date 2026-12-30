@@ -15,6 +15,7 @@ from app.main import (
     ARCHIVE_LOCKS,
     EXTRACTED_ARCHIVE_SIGNATURES,
     JOBS,
+    _compute_download_progress,
     app,
     get_download_semaphore,
     get_effective_rd_key,
@@ -41,11 +42,13 @@ def setup_function() -> None:
 
 
 def test_health_check() -> None:
+    from app import __version__
+
     response = client.get("/health")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
-    assert data["version"] == "0.2.0"
+    assert data["version"] == __version__
     assert "commit" in data
 
 
@@ -495,6 +498,14 @@ def test_settings_html_dashboard() -> None:
     assert 'id="key-edit-box"' in resp.text
     assert 'id="btn-toggle-key-visibility"' in resp.text
     assert 'id="btn-cancel-edit-key"' in resp.text
+    assert "viewport-fit=cover" in resp.text
+    assert "/manifest.webmanifest?v=" in resp.text
+    assert "apple-touch-icon.png?v=" in resp.text
+    assert "apple-mobile-web-app-capable" in resp.text
+    assert 'name="theme-color"' in resp.text
+    assert 'id="btn-install-app"' in resp.text
+    assert 'id="install-help-dialog"' in resp.text
+    assert 'closedby="any"' in resp.text
     assert len(resp.text.splitlines()) < 220
 
     resp_settings = client.get("/settings")
@@ -514,6 +525,46 @@ def test_settings_html_dashboard() -> None:
     resp_js = client.get("/static/dashboard.js")
     assert resp_js.status_code == 200
     assert "quick-download-form" in resp_js.text
+
+
+def test_pwa_manifest_and_icons() -> None:
+    manifest_resp = client.get("/manifest.webmanifest")
+    assert manifest_resp.status_code == 200
+    assert "application/manifest+json" in manifest_resp.headers.get("content-type", "")
+    assert manifest_resp.headers.get("cache-control") == "no-cache, no-store, must-revalidate"
+
+    manifest = manifest_resp.json()
+    assert manifest["name"] == "Debrid Hub"
+    assert manifest["short_name"] == "Debrid Hub"
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/"
+    assert manifest["scope"] == "/"
+
+    icons_by_key = {(icon["sizes"], icon["purpose"]): icon for icon in manifest["icons"]}
+    assert ("192x192", "any") in icons_by_key
+    assert ("512x512", "any") in icons_by_key
+    assert ("512x512", "maskable") in icons_by_key
+
+    for icon in manifest["icons"]:
+        icon_resp = client.get(icon["src"])
+        assert icon_resp.status_code == 200
+        assert "image/png" in icon_resp.headers.get("content-type", "")
+        assert icon_resp.content.startswith(b"\x89PNG")
+
+    apple_resp = client.get("/apple-touch-icon.png")
+    assert apple_resp.status_code == 200
+    assert "image/png" in apple_resp.headers.get("content-type", "")
+    assert apple_resp.content.startswith(b"\x89PNG")
+
+    favicon_resp = client.get("/favicon.ico")
+    assert favicon_resp.status_code == 200
+    assert "image/png" in favicon_resp.headers.get("content-type", "")
+    assert favicon_resp.content.startswith(b"\x89PNG")
+
+    svg_resp = client.get("/static/icons/icon.svg")
+    assert svg_resp.status_code == 200
+    assert "image/svg+xml" in svg_resp.headers.get("content-type", "")
+    assert "<svg" in svg_resp.text
 
 
 @pytest.mark.asyncio
@@ -1450,6 +1501,195 @@ def test_retry_job_resets_cloud_fields_and_preserves_requeue() -> None:
         assert data["cloud_seeders"] is None
         assert data["debrid_url"] == "https://real-debrid.com/torrents"
         assert data["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_process_download_job_byte_weighted_progress_unequal_sizes() -> None:
+    """Verify multi-file download progress is weighted by file size rather than file count."""
+    job = DownloadJob(
+        job_id="job-byte-weighted",
+        source_url="magnet:?xt=urn:btih:weighted123",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-byte-weighted"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+
+    observed_progress: list[tuple[str, float]] = []
+
+    async def fake_download(url: str, output_dir: str, filename: str | None = None, on_progress=None) -> str:
+        if filename == "small.bin":
+            assert on_progress is not None
+            on_progress(50.0, "10 MB/s")
+            observed_progress.append(("file1_50pct", job.progress_percent))
+        else:
+            observed_progress.append(("before_file2", job.progress_percent))
+            assert on_progress is not None
+            on_progress(50.0, "10 MB/s")
+            observed_progress.append(("file2_50pct", job.progress_percent))
+        return f"{output_dir}/{filename}"
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock) as mock_resolve,
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        mock_resolve.return_value = [
+            ResolvedFile(url="https://cdn.rd.com/small.bin", filename="small.bin", filesize=100_000_000),
+            ResolvedFile(url="https://cdn.rd.com/large.bin", filename="large.bin", filesize=900_000_000),
+        ]
+        await process_download_job("job-byte-weighted", "test_rd_key", settings)
+
+    assert observed_progress == [
+        ("file1_50pct", 5.0),
+        ("before_file2", 10.0),
+        ("file2_50pct", 55.0),
+    ]
+    assert job.status == JobStatus.COMPLETED
+    assert job.progress_percent == 100.0
+
+
+@pytest.mark.asyncio
+async def test_process_download_job_byte_weighted_caps_before_last_file() -> None:
+    """Verify progress stays capped at 99.9% after a large first file while a tiny second file remains."""
+    job = DownloadJob(
+        job_id="job-byte-cap",
+        source_url="magnet:?xt=urn:btih:cap123",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-byte-cap"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+
+    progress_before_tiny: float | None = None
+
+    async def fake_download(url: str, output_dir: str, filename: str | None = None, on_progress=None) -> str:
+        nonlocal progress_before_tiny
+        if filename == "tiny.nfo":
+            progress_before_tiny = job.progress_percent
+        return f"{output_dir}/{filename}"
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock) as mock_resolve,
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        mock_resolve.return_value = [
+            ResolvedFile(url="https://cdn.rd.com/huge.iso", filename="huge.iso", filesize=10_000_000_000),
+            ResolvedFile(url="https://cdn.rd.com/tiny.nfo", filename="tiny.nfo", filesize=100),
+        ]
+        await process_download_job("job-byte-cap", "test_rd_key", settings)
+
+    assert progress_before_tiny == 99.9
+    assert job.status == JobStatus.COMPLETED
+    assert job.progress_percent == 100.0
+
+
+@pytest.mark.parametrize("missing_size", [None, 0])
+@pytest.mark.asyncio
+async def test_process_download_job_falls_back_to_file_count_when_size_missing(
+    missing_size: int | None,
+) -> None:
+    """Verify equal file-count progress fallback when any resolved file lacks a valid filesize."""
+    job = DownloadJob(
+        job_id="job-count-fallback",
+        source_url="magnet:?xt=urn:btih:fallback123",
+        link_type=LinkType.MAGNET,
+        output_dir="/downloads",
+    )
+    JOBS["job-count-fallback"] = job
+    settings = Settings(auto_extract=False, rd_api_key="test_rd_key")
+
+    observed_progress: list[tuple[str, float]] = []
+
+    async def fake_download(url: str, output_dir: str, filename: str | None = None, on_progress=None) -> str:
+        if filename == "file2.bin":
+            observed_progress.append(("before_file2", job.progress_percent))
+            assert on_progress is not None
+            on_progress(50.0, "5 MB/s")
+            observed_progress.append(("file2_50pct", job.progress_percent))
+        return f"{output_dir}/{filename}"
+
+    with (
+        patch("app.main.RealDebridClient.resolve_to_direct_files", new_callable=AsyncMock) as mock_resolve,
+        patch("app.main.Aria2Downloader.download", new_callable=AsyncMock, side_effect=fake_download),
+    ):
+        mock_resolve.return_value = [
+            ResolvedFile(url="https://cdn.rd.com/file1.bin", filename="file1.bin", filesize=100_000_000),
+            ResolvedFile(url="https://cdn.rd.com/file2.bin", filename="file2.bin", filesize=missing_size),
+        ]
+        await process_download_job("job-count-fallback", "test_rd_key", settings)
+
+    assert observed_progress == [
+        ("before_file2", 50.0),
+        ("file2_50pct", 75.0),
+    ]
+    assert job.status == JobStatus.COMPLETED
+    assert job.progress_percent == 100.0
+
+
+def test_compute_download_progress_edge_cases() -> None:
+    """Verify _compute_download_progress clamping, total_files <= 0, and filesize=0 fallback."""
+    assert (
+        _compute_download_progress(
+            completed_bytes=0,
+            current_file_bytes=0,
+            current_file_pct=0.0,
+            total_bytes=0,
+            completed_files=0,
+            total_files=0,
+        )
+        == 100.0
+    )
+    assert (
+        _compute_download_progress(
+            completed_bytes=0,
+            current_file_bytes=0,
+            current_file_pct=25.0,
+            total_bytes=0,
+            completed_files=0,
+            total_files=-1,
+        )
+        == 100.0
+    )
+    # Negative current_file_pct clamps to 0.0
+    assert (
+        _compute_download_progress(
+            completed_bytes=100,
+            current_file_bytes=900,
+            current_file_pct=-15.0,
+            total_bytes=1000,
+            completed_files=1,
+            total_files=2,
+            cap_before_done=True,
+        )
+        == 10.0
+    )
+    # >100% current_file_pct clamps to 100.0 and caps at 99.9 before job completion
+    assert (
+        _compute_download_progress(
+            completed_bytes=100,
+            current_file_bytes=900,
+            current_file_pct=150.0,
+            total_bytes=1000,
+            completed_files=1,
+            total_files=2,
+            cap_before_done=True,
+        )
+        == 99.9
+    )
+    # total_bytes=0 fallback uses file-count weighting
+    assert (
+        _compute_download_progress(
+            completed_bytes=0,
+            current_file_bytes=0,
+            current_file_pct=50.0,
+            total_bytes=0,
+            completed_files=1,
+            total_files=2,
+            cap_before_done=True,
+        )
+        == 75.0
+    )
+
 
 
 
